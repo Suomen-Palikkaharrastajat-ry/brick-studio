@@ -415,10 +415,16 @@ library — none of them starts a file in `parts/` — so primitives such as
 `axleend2.dat` or the `t01i3333.dat` tori no longer cost two failed requests
 (`parts/`, `parts/s/`) before `p/`.
 
+A hyphen alone is a hint only when the name does not start with a part
+number: `1-4cyli.dat` and `48-...` fractions are primitives, but
+`92338-f1.dat` (listed under `parts/` in the catalog's
+`manifests/library-manifest.json`) is a part, so it is probed under `parts/`
+first instead of costing a `p/` 404.
+
 -}
 isLikelyPrimitiveName : String -> Bool
 isLikelyPrimitiveName name =
-    String.contains "-" name
+    (String.contains "-" name && not (startsWithPartNumber name))
         || isLetterTwoDigitsLetter [ 't', 'r' ] name
         || isLetterDigit 'h' name
         || List.any
@@ -501,6 +507,15 @@ isLetterTwoDigitsLetter letters name =
 
         _ ->
             False
+
+
+{-| Names that start with three or more digits, like `92338-f1.dat` or
+`3001.dat`. Primitive fractions (`1-4`, `3-16`, `11-16`) never have more than
+two digits before the hyphen.
+-}
+startsWithPartNumber : String -> Bool
+startsWithPartNumber name =
+    String.length (String.left 3 name |> String.filter Char.isDigit) == 3
 
 
 {-| `h1`-style names: the given letter followed by a digit.

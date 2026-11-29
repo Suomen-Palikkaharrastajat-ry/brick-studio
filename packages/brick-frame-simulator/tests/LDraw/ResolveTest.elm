@@ -43,6 +43,17 @@ suite =
                     partCandidateUrls testConfig "1-4cyli.dat"
                         |> List.head
                         |> Expect.equal (Just "/ldraw/p/1-4cyli.dat")
+            , test "hyphenated part number 92338-f1 probes parts/ before p/" <|
+                \_ ->
+                    partCandidateUrls testConfig "92338-f1.dat"
+                        |> Expect.equal
+                            [ "/ldraw/parts/92338-f1.dat"
+                            , "/ldraw/parts/s/92338-f1.dat"
+                            , "/ldraw/p/92338-f1.dat"
+                            , "https://example.com/ldraw/parts/92338-f1.dat"
+                            , "https://example.com/ldraw/parts/s/92338-f1.dat"
+                            , "https://example.com/ldraw/p/92338-f1.dat"
+                            ]
             , test "subpart prefix routes directly to parts/s/" <|
                 \_ ->
                     partCandidateUrls testConfig "s/3001s01.dat"
@@ -129,6 +140,14 @@ suite =
                 \_ ->
                     canUseBundle "parts/3001.dat"
                         |> Expect.equal True
+            , test "allows hyphenated part numbers such as 92338-f1" <|
+                \_ ->
+                    canUseBundle "92338-f1.dat"
+                        |> Expect.equal True
+            , test "rejects fractional primitives" <|
+                \_ ->
+                    canUseBundle "1-4cyli.dat"
+                        |> Expect.equal False
             , test "rejects stud primitives" <|
                 \_ ->
                     canUseBundle "stud.dat"
