@@ -80,6 +80,7 @@ export function bootGame({
       savedLeaderboardJson: readLeaderboard(storagePrefix),
       baseUrl: window.location.origin + window.location.pathname,
       predecodedInitialBytes: decodeHashToByteArray(initialHash),
+      reducedMotion: Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
     },
     initialHash,
     syncUrlHash: true,

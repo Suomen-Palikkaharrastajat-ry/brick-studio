@@ -121,8 +121,12 @@ test-lib: ## Run shared package unit tests (simulator, viewport, simulation, ui,
 test-game-js: ## Run the shared game runtime JS unit tests (multiplayer, vehicle registry, tilt, audio)
 	node --test packages/brick-frame-game/runtime/*.test.mjs
 
+.PHONY: test-viewport-js
+test-viewport-js: ## Run the shared viewport runtime JS unit tests (webgl helpers, thumbnails, snapshots, hash codec)
+	node --test packages/brick-frame-viewport/runtime/*.test.mjs
+
 .PHONY: js-test
-js-test: test-game-js ## Run JS unit tests (alias for test-game-js)
+js-test: test-game-js test-viewport-js ## Run all shared runtime JS unit tests
 
 .PHONY: test
 test: check ## Run all tests (Haskell, studio-app, shared packages, and JS)

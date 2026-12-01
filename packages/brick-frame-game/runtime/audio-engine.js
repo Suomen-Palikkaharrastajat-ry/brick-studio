@@ -1,8 +1,155 @@
 /**
  * Base procedural Web Audio synthesizer for Brick Game family.
  * Zero external sound assets: provides AudioContext lifecycle, pink noise buffer,
- * master gain ramping, unlock handlers, and tone synthesis primitives.
+ * master gain ramping, unlock handlers, voice pooling, visibility suspend,
+ * click-SFX filtering, and tone synthesis primitives.
  */
+
+export const NO_CLICK_SFX_ATTRIBUTE = 'data-no-click-sfx'
+
+const CLICK_TARGETS =
+  'button, [role="button"], a[href], summary, select, input[type="checkbox"], input[type="radio"]'
+
+/**
+ * Voice bookkeeping for game synthesizers, kept free of Web Audio so it can be
+ * unit-tested. Bounds concurrent voices globally (`maxVoices`), per `kind`
+ * (`perKind`), and by minimum start spacing (`minInterval`).
+ */
+export class VoicePool {
+  constructor({ maxVoices = 12, perKind = {}, minInterval = {}, grace = 0.25 } = {}) {
+    this.maxVoices = maxVoices
+    this.perKind = perKind
+    this.minInterval = minInterval
+    this.grace = grace
+    this.voices = []
+    this.lastStart = new Map()
+    this.nextId = 1
+  }
+
+  get size() {
+    return this.voices.length
+  }
+
+  countOf(kind) {
+    let n = 0
+    for (const v of this.voices) if (v.kind === kind) n++
+    return n
+  }
+
+  /** Drop voices whose planned end (plus a grace period) has passed. */
+  prune(now) {
+    const keep = []
+    for (const v of this.voices) {
+      if (v.endsAt + this.grace > now) keep.push(v)
+      else v.onEvict?.(false)
+    }
+    this.voices = keep
+  }
+
+  /**
+   * Ask for a slot. Returns `null` when the sound should not play (too soon
+   * after the last of its kind, or the pool is full of more important
+   * voices); otherwise a voice id, after stealing whatever had to make room.
+   */
+  request(kind, now, { endsAt = now + 1, priority = 1, onEvict } = {}) {
+    this.prune(now)
+
+    const gap = this.minInterval[kind]
+    const last = this.lastStart.get(kind)
+    if (typeof gap === 'number' && last !== undefined && now - last < gap) return null
+
+    const kindCap = this.perKind[kind]
+    if (typeof kindCap === 'number') {
+      if (kindCap <= 0) return null
+      while (this.countOf(kind) >= kindCap) {
+        const oldest = this.voices.find((v) => v.kind === kind)
+        this.steal(oldest)
+      }
+    }
+
+    while (this.voices.length >= this.maxVoices) {
+      const victim = this.victim(priority)
+      if (!victim) return null
+      this.steal(victim)
+    }
+
+    const id = this.nextId++
+    this.voices.push({ id, kind, startedAt: now, endsAt, priority, onEvict })
+    this.lastStart.set(kind, now)
+    return id
+  }
+
+  /** The voice to steal for a new one of `priority`: lowest priority, then oldest. */
+  victim(priority) {
+    let best = null
+    for (const v of this.voices) {
+      if (v.priority > priority) continue
+      if (!best || v.priority < best.priority || (v.priority === best.priority && v.startedAt < best.startedAt)) {
+        best = v
+      }
+    }
+    return best
+  }
+
+  steal(voice) {
+    if (!voice) return
+    this.voices = this.voices.filter((v) => v !== voice)
+    voice.onEvict?.(true)
+  }
+
+  /** The voice ended on its own: free its slot. */
+  release(id) {
+    this.voices = this.voices.filter((v) => v.id !== id)
+  }
+
+  /** Stop and forget every voice (e.g. on mute). */
+  clear() {
+    const all = this.voices
+    this.voices = []
+    for (const v of all) v.onEvict?.(true)
+  }
+}
+
+/** Whether `doc` is currently hidden (safe when `doc` is missing). */
+export function isDocumentHidden(doc = globalThis.document) {
+  return Boolean(doc?.hidden)
+}
+
+/**
+ * Suspend `engine.ctx` (and run optional `onHidden(engine)`) whenever `doc`
+ * becomes hidden, saving battery and preventing stuck loops in the background.
+ */
+export function attachVisibilitySuspend(engine, { doc = globalThis.document, onHidden } = {}) {
+  if (!doc?.addEventListener) return null
+  const handler = () => {
+    if (!doc.hidden || !engine?.ctx) return
+    onHidden?.(engine)
+    engine.ctx.suspend?.()?.catch?.(() => {})
+  }
+  doc.addEventListener('visibilitychange', handler)
+  return handler
+}
+
+/** Whether a click on `target` should trigger a UI click sound effect. */
+export function shouldPlayClickSfx(target) {
+  if (!target?.closest) return false
+  if (target.closest(`[${NO_CLICK_SFX_ATTRIBUTE}]`)) return false
+  const el = target.closest(CLICK_TARGETS)
+  return Boolean(el && !el.disabled)
+}
+
+/**
+ * Play `'click'` on enabled interactive UI elements unless inside an element
+ * marked with `data-no-click-sfx`.
+ */
+export function attachUiClickSfx(engine, doc = globalThis.document) {
+  if (!doc?.addEventListener || !engine?.playSfx) return null
+  const handler = (event) => {
+    if (shouldPlayClickSfx(event?.target)) engine.playSfx('click')
+  }
+  doc.addEventListener('click', handler, { capture: true, passive: true })
+  return handler
+}
 
 export function createPinkNoiseBuffer(ctx, durationSec = 2) {
   const sampleRate = ctx.sampleRate
@@ -74,8 +221,10 @@ export class BaseAudioEngine {
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return null
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {})
+      // iOS Safari puts the context in 'interrupted' (a call, Siri, another
+      // app) rather than 'suspended', so resume both.
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        this.ctx.resume?.()?.catch?.(() => {})
       }
       return this.ctx
     }

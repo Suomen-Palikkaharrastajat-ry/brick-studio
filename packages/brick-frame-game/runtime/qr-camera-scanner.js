@@ -62,6 +62,10 @@ export function createQrCameraScanner(ports, options = {}) {
 
     modalEl = document.createElement('div')
     modalEl.id = 'brick-qr-scanner-modal'
+    modalEl.setAttribute('role', 'dialog')
+    modalEl.setAttribute('aria-modal', 'true')
+    modalEl.setAttribute('aria-label', 'Scan Model QR Code')
+    modalEl.tabIndex = -1
     modalEl.style.cssText = `
       position: fixed;
       inset: 0;
@@ -107,12 +111,12 @@ export function createQrCameraScanner(ports, options = {}) {
         <h3 style="margin: 0; font-size: 16px; font-weight: 800; letter-spacing: 0.02em; color: #fff;">Scan Model QR Code</h3>
         <p style="margin: 2px 0 0 0; font-size: 12px; color: #94a3b8;">Aim camera at Brick Play Share QR code</p>
       </div>
-      <button id="qr-close-btn" style="
+      <button id="qr-close-btn" type="button" aria-label="Close" style="
         background: rgba(255, 255, 255, 0.08);
         border: none;
         color: #cbd5e1;
-        width: 32px;
-        height: 32px;
+        width: 44px;
+        height: 44px;
         border-radius: 50%;
         display: flex;
         align-items: center;

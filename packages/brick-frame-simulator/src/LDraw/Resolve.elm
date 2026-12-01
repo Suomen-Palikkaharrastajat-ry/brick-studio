@@ -4,10 +4,13 @@ module LDraw.Resolve exposing
     , ResolverConfig
     , canUseBundle
     , defaultResolverConfig
+    , fetchManifest
     , fetchPart
     , fetchPartPrimitive
     , initCache
     , isMpd
+    , manifestDecoder
+    , manifestUrl
     , markLoading
     , partCandidateUrls
     , pendingParts
@@ -15,6 +18,7 @@ module LDraw.Resolve exposing
     , seedFromMpd
     , topLevelPartUrl
     , updateCache
+    , withManifest
     )
 
 {-| LDraw part library HTTP resolver.
@@ -45,6 +49,7 @@ routed directly to `parts/` or `p/` as appropriate.
 
 import Dict exposing (Dict)
 import Http
+import Json.Decode as Decode
 import LDraw.Parser as Parser
 import LDraw.Types exposing (LDrawLine(..))
 import Task exposing (Task)
@@ -81,6 +86,7 @@ type alias ResolverConfig =
     { primaryBase : String
     , fallbackBase : Maybe String
     , bundlesBase : Maybe String
+    , manifest : Dict String String
     }
 
 
@@ -122,6 +128,7 @@ defaultResolverConfig =
     { primaryBase = "/ldraw"
     , fallbackBase = Nothing
     , bundlesBase = Nothing
+    , manifest = Dict.empty
     }
 
 
@@ -157,7 +164,52 @@ resolverConfig primary fallback =
                         Just (normalizeBase value)
                 )
     , bundlesBase = inferredBundles
+    , manifest = Dict.empty
     }
+
+
+{-| Attach a loaded `library-manifest.json` dictionary to `ResolverConfig`.
+When present, `partCandidateUrls` resolves known parts directly to their exact
+path first instead of probing heuristic subdirectories.
+-}
+withManifest : Dict String String -> ResolverConfig -> ResolverConfig
+withManifest manifest config =
+    { config | manifest = manifest }
+
+
+{-| Expected URL for `manifests/library-manifest.json` when `primaryBase` ends
+with `/raw`.
+-}
+manifestUrl : ResolverConfig -> Maybe String
+manifestUrl config =
+    if String.endsWith "/raw" config.primaryBase then
+        Just (String.dropRight 4 config.primaryBase ++ "/manifests/library-manifest.json")
+
+    else
+        Nothing
+
+
+{-| Decode `library-manifest.json` (`Dict String String` mapping lowercase part
+keys to relative paths under `raw/`).
+-}
+manifestDecoder : Decode.Decoder (Dict String String)
+manifestDecoder =
+    Decode.dict Decode.string
+
+
+{-| Fetch `manifests/library-manifest.json` when `manifestUrl` is known.
+-}
+fetchManifest : ResolverConfig -> (Result Http.Error (Dict String String) -> msg) -> Cmd msg
+fetchManifest config toMsg =
+    case manifestUrl config of
+        Just url ->
+            Http.get
+                { url = url
+                , expect = Http.expectJson toMsg manifestDecoder
+                }
+
+        Nothing ->
+            Cmd.none
 
 
 {-| URL for a top-level model part using the primary base.
@@ -350,10 +402,21 @@ fetchPart config name toMsg =
             partCandidateUrls config name
                 |> fetchFirst
 
+        norm =
+            String.toLower (String.replace "\\" "/" (String.trim name))
+
+        bundleAllowed =
+            case Dict.get norm config.manifest of
+                Just relPath ->
+                    String.startsWith "parts/" relPath && not (String.startsWith "parts/s/" relPath)
+
+                Nothing ->
+                    canUseBundle name
+
         task =
             case config.bundlesBase of
                 Just base ->
-                    if canUseBundle name then
+                    if bundleAllowed then
                         httpGet (bundleUrl base name)
                             |> Task.onError (\_ -> candidatesTask)
 
@@ -383,7 +446,10 @@ fetchPartPrimitive config name toMsg =
 partCandidateUrls : ResolverConfig -> String -> List String
 partCandidateUrls config name =
     let
-        relativePaths =
+        norm =
+            String.toLower (String.replace "\\" "/" (String.trim name))
+
+        heuristicPaths =
             if String.startsWith "parts/" name || String.startsWith "p/" name then
                 [ name ]
 
@@ -398,6 +464,14 @@ partCandidateUrls config name =
 
             else
                 [ "parts/" ++ name, "parts/s/" ++ name, "p/" ++ name ]
+
+        relativePaths =
+            case Dict.get norm config.manifest of
+                Just exactPath ->
+                    exactPath :: List.filter ((/=) exactPath) heuristicPaths
+
+                Nothing ->
+                    heuristicPaths
     in
     allBases config
         |> List.concatMap

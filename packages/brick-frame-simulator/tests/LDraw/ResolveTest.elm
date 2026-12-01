@@ -6,8 +6,9 @@ module LDraw.ResolveTest exposing (suite)
 import Dict
 import Expect
 import Http
+import Json.Decode as Decode
 import LDraw.Parser as Parser
-import LDraw.Resolve as Resolve exposing (PartStatus(..), ResolverConfig, canUseBundle, defaultResolverConfig, partCandidateUrls, resolverConfig, updateCache)
+import LDraw.Resolve as Resolve exposing (PartStatus(..), ResolverConfig, canUseBundle, defaultResolverConfig, manifestDecoder, manifestUrl, partCandidateUrls, resolverConfig, updateCache, withManifest)
 import Test exposing (Test, describe, test)
 
 
@@ -16,6 +17,7 @@ testConfig =
     { primaryBase = "/ldraw"
     , fallbackBase = Just "https://example.com/ldraw"
     , bundlesBase = Nothing
+    , manifest = Dict.empty
     }
 
 
@@ -223,5 +225,43 @@ suite =
 
                         _ ->
                             Expect.fail "Expected 3001.dat to be Failed"
+            ]
+        , describe "manifest lookup"
+            [ test "manifestUrl infers manifests/library-manifest.json from /raw primaryBase" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            manifestUrl (resolverConfig "https://catalog.palikkaharrastajat.fi/raw" Nothing)
+                                |> Expect.equal (Just "https://catalog.palikkaharrastajat.fi/manifests/library-manifest.json")
+                        , \_ ->
+                            manifestUrl defaultResolverConfig
+                                |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "manifestDecoder decodes flat path dictionary" <|
+                \_ ->
+                    Decode.decodeString manifestDecoder """{"92338-f1.dat":"parts/92338-f1.dat","stud.dat":"p/stud.dat"}"""
+                        |> Expect.equal (Ok (Dict.fromList [ ( "92338-f1.dat", "parts/92338-f1.dat" ), ( "stud.dat", "p/stud.dat" ) ]))
+            , test "partCandidateUrls puts manifest exact path first and preserves fallbacks" <|
+                \_ ->
+                    let
+                        cfg : ResolverConfig
+                        cfg =
+                            withManifest
+                                (Dict.fromList
+                                    [ ( "92338-f1.dat", "parts/92338-f1.dat" )
+                                    , ( "stud.dat", "p/stud.dat" )
+                                    , ( "s/3001s01.dat", "parts/s/3001s01.dat" )
+                                    ]
+                                )
+                                testConfig
+                    in
+                    Expect.all
+                        [ \_ -> partCandidateUrls cfg "92338-f1.dat" |> List.head |> Expect.equal (Just "/ldraw/parts/92338-f1.dat")
+                        , \_ -> partCandidateUrls cfg "stud.dat" |> List.head |> Expect.equal (Just "/ldraw/p/stud.dat")
+                        , \_ -> partCandidateUrls cfg "s\\3001s01.dat" |> List.head |> Expect.equal (Just "/ldraw/parts/s/3001s01.dat")
+                        , \_ -> partCandidateUrls cfg "unknown.dat" |> List.head |> Expect.equal (Just "/ldraw/parts/unknown.dat")
+                        ]
+                        ()
             ]
         ]
