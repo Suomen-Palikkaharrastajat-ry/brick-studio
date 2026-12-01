@@ -1,8 +1,6 @@
 // Shared builder-share runtime wiring: clipboard paste for build links,
 // BrickLink Studio `.io` archive download, and Escape closing the QR scanner.
 
-import { zipSync, strToU8 } from 'fflate'
-
 /**
  * Wire builder share ports (`readClipboard`, `downloadStudioIo`) and the
  * capture-phase Escape listener for `#brick-qr-scanner-modal`.
@@ -31,8 +29,9 @@ export function setupBuilderShare(
     }
   })
 
-  ports?.downloadStudioIo?.subscribe(({ filename, ldrText }) => {
+  ports?.downloadStudioIo?.subscribe(async ({ filename, ldrText }) => {
     if (!doc?.createElement || !doc.body || !urlApi?.createObjectURL) return
+    const { zipSync, strToU8 } = await import('fflate')
     const zipData = zipSync({ 'model.ldr': strToU8(String(ldrText ?? '')) })
     const blob = new Blob([zipData], { type: 'application/octet-stream' })
     const url = urlApi.createObjectURL(blob)
