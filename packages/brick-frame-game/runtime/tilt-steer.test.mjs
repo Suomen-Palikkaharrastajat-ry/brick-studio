@@ -2,7 +2,7 @@
 // curve and how a saved choice and the phone default combine.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultTiltOn, resolveMode, steerFromAngle } from './tilt-steer.js'
+import { defaultTiltOn, getScreenPitchDegrees, resolveMode, steerFromAngle } from './tilt-steer.js'
 
 test('angles inside the dead zone steer straight ahead', () => {
   assert.equal(steerFromAngle(10, 10), 0)
@@ -48,4 +48,46 @@ test('tilt is on by default only on coarse pointers', () => {
   assert.equal(defaultTiltOn(fine), false)
   assert.equal(defaultTiltOn(broken), false)
   assert.equal(defaultTiltOn({}), false)
+})
+
+function withMockWindow(win, fn) {
+  const prev = globalThis.window
+  globalThis.window = win
+  try {
+    return fn()
+  } finally {
+    if (prev === undefined) {
+      delete globalThis.window
+    } else {
+      globalThis.window = prev
+    }
+  }
+}
+
+test('getScreenPitchDegrees matches beta in portrait and gamma in landscape', () => {
+  // Portrait (angle 0): forward tilt lowers beta (e.g. 55 -> 35), backward raises beta (55 -> 75)
+  withMockWindow({ innerWidth: 390, innerHeight: 844, screen: { orientation: { angle: 0 } } }, () => {
+    assert.ok(Math.abs(getScreenPitchDegrees(55, 0) - 55) < 1e-6)
+    assert.ok(Math.abs(getScreenPitchDegrees(35, 0) - 35) < 1e-6)
+    assert.ok(Math.abs(getScreenPitchDegrees(75, 0) - 75) < 1e-6)
+  })
+
+  // Landscape-primary (angle 90): +x is top edge, so gamma = -55 is 55 deg pitch facing user
+  withMockWindow({ innerWidth: 844, innerHeight: 390, screen: { orientation: { angle: 90 } } }, () => {
+    const neutral = getScreenPitchDegrees(0, -55)
+    const forward = getScreenPitchDegrees(0, -35)
+    const backward = getScreenPitchDegrees(0, -75)
+    assert.ok(Math.abs(neutral - 55) < 1e-6)
+    assert.ok(Math.abs(forward - 35) < 1e-6)
+    assert.ok(Math.abs(backward - 75) < 1e-6)
+    // Steering roll (beta = 20) does not corrupt pitch
+    assert.ok(Math.abs(getScreenPitchDegrees(20, -35) - 35) < 1e-6)
+  })
+
+  // Landscape-secondary (angle 270): -x is top edge, so gamma = +55 is 55 deg pitch facing user
+  withMockWindow({ innerWidth: 844, innerHeight: 390, screen: { orientation: { angle: 270 } } }, () => {
+    assert.ok(Math.abs(getScreenPitchDegrees(0, 55) - 55) < 1e-6)
+    assert.ok(Math.abs(getScreenPitchDegrees(0, 35) - 35) < 1e-6)
+    assert.ok(Math.abs(getScreenPitchDegrees(0, 75) - 75) < 1e-6)
+  })
 })

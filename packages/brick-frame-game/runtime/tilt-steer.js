@@ -206,38 +206,44 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
   setTimeout(sendStatus, 0)
 }
 
-export function getScreenTiltDegrees(betaDeg, gammaDeg) {
+function deviceUpVector(betaDeg, gammaDeg) {
   const degToRad = Math.PI / 180
-  const radToDeg = 180 / Math.PI
   const b = betaDeg * degToRad
   const g = gammaDeg * degToRad
 
   // Earth "Up" unit vector in physical device coordinates (W3C Z-X'-Y'' rotation matrix row 3):
   // +x = portrait right edge, +y = portrait top edge, +z = out of front screen
-  const ux = -Math.cos(b) * Math.sin(g)
-  const uy = Math.sin(b)
-  const uz = Math.cos(b) * Math.cos(g)
+  return {
+    ux: -Math.cos(b) * Math.sin(g),
+    uy: Math.sin(b),
+    uz: Math.cos(b) * Math.cos(g),
+  }
+}
 
-  const legacyAngle = typeof window.orientation === 'number' ? window.orientation : null
+function screenOrientationAxes(ux, uy) {
+  const hasWin = typeof window !== 'undefined'
+  const legacyAngle = hasWin && typeof window.orientation === 'number' ? window.orientation : null
   const modernAngle =
+    hasWin &&
     typeof window.screen !== 'undefined' &&
     window.screen.orientation &&
     typeof window.screen.orientation.angle === 'number'
       ? window.screen.orientation.angle
       : null
   const mediaLandscape =
-    typeof window.matchMedia === 'function' && window.matchMedia('(orientation: landscape)').matches
+    hasWin && typeof window.matchMedia === 'function' && window.matchMedia('(orientation: landscape)').matches
+  const innerLandscape = hasWin && window.innerWidth > window.innerHeight
 
   const isLandscape =
     mediaLandscape ||
-    window.innerWidth > window.innerHeight ||
+    innerLandscape ||
     legacyAngle === 90 ||
     legacyAngle === -90 ||
     modernAngle === 90 ||
     modernAngle === 270
 
   let negURight
-  let uTop
+  let uTopSigned
   if (isLandscape) {
     let topIsPosX
     if (Math.abs(ux) > 0.14) {
@@ -250,19 +256,31 @@ export function getScreenTiltDegrees(betaDeg, gammaDeg) {
 
     if (topIsPosX) {
       negURight = uy
-      uTop = Math.abs(ux)
+      uTopSigned = ux
     } else {
       negURight = -uy
-      uTop = Math.abs(ux)
+      uTopSigned = -ux
     }
   } else if (legacyAngle === 180 || modernAngle === 180) {
     negURight = ux
-    uTop = Math.abs(uy)
+    uTopSigned = -uy
   } else {
     negURight = -ux
-    uTop = Math.abs(uy)
+    uTopSigned = uy
   }
 
-  const denom = Math.max(0.35, Math.hypot(uTop, uz * 0.5))
-  return Math.atan2(negURight, denom) * radToDeg
+  return { negURight, uTopSigned }
+}
+
+export function getScreenTiltDegrees(betaDeg, gammaDeg) {
+  const { ux, uy, uz } = deviceUpVector(betaDeg, gammaDeg)
+  const { negURight, uTopSigned } = screenOrientationAxes(ux, uy)
+  const denom = Math.max(0.35, Math.hypot(Math.abs(uTopSigned), uz * 0.5))
+  return Math.atan2(negURight, denom) * (180 / Math.PI)
+}
+
+export function getScreenPitchDegrees(betaDeg, gammaDeg) {
+  const { ux, uy, uz } = deviceUpVector(betaDeg, gammaDeg)
+  const { uTopSigned } = screenOrientationAxes(ux, uy)
+  return Math.atan2(uTopSigned, uz) * (180 / Math.PI)
 }

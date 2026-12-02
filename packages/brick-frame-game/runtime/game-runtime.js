@@ -1,7 +1,7 @@
 import { decodeHash, isBinaryHash } from '../../brick-frame-viewport/runtime/url-hash-codec.js'
-import { getScreenTiltDegrees } from './tilt-steer.js'
+import { getScreenPitchDegrees, getScreenTiltDegrees } from './tilt-steer.js'
 
-export { getScreenTiltDegrees }
+export { getScreenPitchDegrees, getScreenTiltDegrees }
 
 export { DEFAULT_LANGUAGE, LANG_KEY, readLanguage } from './language.js'
 
@@ -130,6 +130,7 @@ export function setupGameRuntime(ports, options = {}) {
     const rawGamma = typeof event.gamma === 'number' ? event.gamma : 0
     const rawBeta = typeof event.beta === 'number' ? event.beta : 0
     const steerGamma = hasAngles ? getScreenTiltDegrees(rawBeta, rawGamma) : 0
+    const pitchBeta = hasAngles ? getScreenPitchDegrees(rawBeta, rawGamma) : 0
 
     if (tiltFormat === 'normalized') {
       const clamped = Math.max(-45, Math.min(45, steerGamma))
@@ -138,7 +139,7 @@ export function setupGameRuntime(ports, options = {}) {
       ports?.tiltOrientationReceived?.send({
         available: hasAngles,
         gamma: steerGamma,
-        beta: rawBeta,
+        beta: pitchBeta,
       })
     }
   }
