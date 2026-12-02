@@ -3254,8 +3254,18 @@ knownCatalogPart name =
             Just (makeBar 3 "87994.dat")
 
         "3957a" ->
-            -- Antenna 4H: one anti-stud at the bottom, mast up to Y −88
-            Just (makePart "3957a.dat" [] [ vec3 0 8 0 ] [ boxOf -8 -88 -8 8 8 8 ])
+            -- Antenna 4H: one anti-stud at the bottom, 4 LDU mast shaft from Y −84 to −4
+            Just
+                (withConnections
+                    [ barAt 20 (vec3 0 -80 0) (vec3 0 1 0)
+                    , barAt 21 (vec3 0 -60 0) (vec3 0 1 0)
+                    , barAt 22 (vec3 0 -48 0) (vec3 0 1 0)
+                    , barAt 23 (vec3 0 -40 0) (vec3 0 1 0)
+                    , barAt 24 (vec3 0 -20 0) (vec3 0 1 0)
+                    , barAt 25 (vec3 0 -8 0) (vec3 0 1 0)
+                    ]
+                    (makePart "3957a.dat" [] [ vec3 0 8 0 ] [ boxOf -8 -88 -8 8 8 8 ])
+                )
 
         "61252" ->
             -- Plate 1 x 1 with horizontal clip: the held bar runs along X, centred

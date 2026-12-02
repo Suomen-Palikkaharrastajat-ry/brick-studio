@@ -604,4 +604,56 @@ clipAndBarSideTargetTests =
 
                     Nothing ->
                         Expect.fail "87994.dat not found in catalog"
+        , test "dragging flag 2335 near mast 3957a snaps the flag's clip onto the mast" <|
+            \_ ->
+                case ( knownCatalogPart "2335.dat", knownCatalogPart "3957a.dat" ) of
+                    ( Just flag, Just mast ) ->
+                        let
+                            mastPos =
+                                vec3 -10 -16 -20
+
+                            mastMatrix =
+                                Mat4.makeTranslate mastPos
+
+                            -- Aim ray at the top bar point of the mast (world y = -96)
+                            aimPoint =
+                                Vec3.add mastPos (vec3 0 -80 0)
+
+                            maybeSnap =
+                                SideSnap.solveSideSnap
+                                    (\_ -> True)
+                                    24.0
+                                    0
+                                    16.0
+                                    (rayAt aimPoint)
+                                    (Mat4.makeTranslate3 0 0 0)
+                                    flag.connections
+                                    (worldPoints "3957a.dat" mastMatrix 1)
+                        in
+                        case maybeSnap of
+                            Just snap ->
+                                let
+                                    placedClips =
+                                        flag.connections
+                                            |> List.map (\c -> Mat4.transform snap.snapMatrix c.localPosition)
+                                in
+                                Expect.all
+                                    [ \_ ->
+                                        placedClips
+                                            |> List.any (\p -> Vec3.distance p aimPoint < 0.01)
+                                            |> Expect.equal True
+                                    , \_ ->
+                                        mast.connections
+                                            |> List.map (\c -> Mat4.transform mastMatrix c.localPosition)
+                                            |> List.filter (\mp -> List.any (\cp -> Vec3.distance cp mp < 0.01) placedClips)
+                                            |> List.length
+                                            |> Expect.atLeast 2
+                                    ]
+                                    ()
+
+                            Nothing ->
+                                Expect.fail "solveSideSnap found no seat on the 3957a mast"
+
+                    _ ->
+                        Expect.fail "2335.dat or 3957a.dat not found in catalog"
         ]

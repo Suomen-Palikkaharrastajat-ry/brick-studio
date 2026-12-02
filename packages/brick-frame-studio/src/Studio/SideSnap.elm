@@ -16,8 +16,19 @@ import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
 
 
-{-| Side connection points (|normal.y| < 0.3) of other parts that the cursor
-ray passes within `reach` LDU of, nearest to the eye first.
+isVerticalBar : WorldConnectionPoint -> Bool
+isVerticalBar tp =
+    case tp.connType of
+        BarFemale _ ->
+            abs (Vec3.getY tp.worldNormal) >= 0.3
+
+        _ ->
+            False
+
+
+{-| Side connection points (|normal.y| < 0.3) and vertical bar points
+(`BarFemale`) of other parts that the cursor ray passes within `reach` LDU of,
+nearest to the eye first (or closest to the ray for vertical bars).
 -}
 targetsNearRay : { origin : Vec3, direction : Vec3 } -> Float -> List WorldConnectionPoint -> List WorldConnectionPoint
 targetsNearRay ray reach targets =
@@ -34,7 +45,7 @@ targetsNearRay ray reach targets =
                 Vec3.scale (1 / dirLen) ray.direction
 
             sideTargets =
-                List.filter (\tp -> abs (Vec3.getY tp.worldNormal) < 0.3) targets
+                List.filter (\tp -> abs (Vec3.getY tp.worldNormal) < 0.3 || isVerticalBar tp) targets
 
             distAndTarget tp =
                 let
@@ -54,17 +65,24 @@ targetsNearRay ray reach targets =
 
                         perpDist =
                             Vec3.distance tp.worldPosition closestOnRay
+
+                        sortKey =
+                            if isVerticalBar tp then
+                                perpDist
+
+                            else
+                                t
                     in
                     if perpDist <= reach then
-                        Just ( t, perpDist, tp )
+                        Just ( sortKey, tp )
 
                     else
                         Nothing
         in
         sideTargets
             |> List.filterMap distAndTarget
-            |> List.sortBy (\( t, _, _ ) -> t)
-            |> List.map (\( _, _, tp ) -> tp)
+            |> List.sortBy Tuple.first
+            |> List.map Tuple.second
 
 
 {-| The lead matrix moved so its nearest compatible point sits on the target:

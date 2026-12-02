@@ -3667,14 +3667,23 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                                 )
 
                     -- Side snaps follow the cursor ray, which can reach past the region;
-                    -- SideSnap only takes side points (|normal.y| < 0.3).
+                    -- SideSnap takes side points (|normal.y| < 0.3) and bar points so
+                    -- clips can snap onto vertical masts/poles at any height.
+                    isBarTarget c =
+                        case c.connType of
+                            Connectivity.BarFemale _ ->
+                                True
+
+                            _ ->
+                                False
+
                     sideTargetPoints =
                         targetConnections
                             |> List.concatMap
                                 (\( targetP, connections ) ->
                                     List.filterMap
                                         (\c ->
-                                            if abs (Vec3.getY (Connectivity.transformDirection targetP.matrix c.normal)) < 0.3 then
+                                            if abs (Vec3.getY (Connectivity.transformDirection targetP.matrix c.normal)) < 0.3 || isBarTarget c then
                                                 Just (Connectivity.transformPoint targetP.matrix targetP.id c)
 
                                             else
@@ -3690,7 +3699,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     sideReach =
                         case model.activeSnap of
                             Just snap ->
-                                if abs (Vec3.getY snap.targetWorldNormal) < 0.3 then
+                                if abs (Vec3.getY snap.targetWorldNormal) < 0.3 || isBarTarget snap.targetPoint then
                                     24.0
 
                                 else
