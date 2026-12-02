@@ -68,7 +68,27 @@ type alias PropModel =
     { scene : Scene
     , boundsMin : Vec3
     , boundsMax : Vec3
+    , propSize : Vec3
+    , baseMatrix : Mat4
     , triangleCount : Int
+    }
+
+
+makePropModel : Scene -> Vec3 -> Vec3 -> Int -> PropModel
+makePropModel scene boundsMin boundsMax triangleCount =
+    let
+        lo =
+            Vec3.toRecord boundsMin
+
+        hi =
+            Vec3.toRecord boundsMax
+    in
+    { scene = scene
+    , boundsMin = boundsMin
+    , boundsMax = boundsMax
+    , propSize = Vec3.sub boundsMax boundsMin
+    , baseMatrix = Mat4.makeTranslate3 (-(lo.x + hi.x) / 2) -lo.y (-(lo.z + hi.z) / 2)
+    , triangleCount = triangleCount
     }
 
 
@@ -194,11 +214,7 @@ buildWith options ldraw cache =
             else
                 Scene.buildStaticScene geom.triangles bfcCertified
     in
-    { scene = scene
-    , boundsMin = boundsMin
-    , boundsMax = boundsMax
-    , triangleCount = List.length geom.triangles
-    }
+    makePropModel scene boundsMin boundsMax (List.length geom.triangles)
 
 
 {-| Bounds of a triangle list, or the origin for none.
@@ -255,11 +271,11 @@ merge placements =
         ( boundsMin, boundsMax ) =
             trianglesBounds triangles
     in
-    { scene = Scene.buildStaticScene triangles (List.all (\p -> p.prop.scene.bfcCertified) placements)
-    , boundsMin = boundsMin
-    , boundsMax = boundsMax
-    , triangleCount = List.length triangles
-    }
+    makePropModel
+        (Scene.buildStaticScene triangles (List.all (\p -> p.prop.scene.bfcCertified) placements))
+        boundsMin
+        boundsMax
+        (List.length triangles)
 
 
 bakePlacement : { prop : PropModel, model : Mat4, tint : Vec4 } -> List ( Vertex, Vertex, Vertex )
@@ -420,21 +436,7 @@ determinant3 mat =
 -}
 size : PropModel -> Vec3
 size prop =
-    Vec3.sub prop.boundsMax prop.boundsMin
-
-
-{-| Moves the prop so the middle of its base is at the origin.
--}
-base : PropModel -> Mat4
-base prop =
-    let
-        lo =
-            Vec3.toRecord prop.boundsMin
-
-        hi =
-            Vec3.toRecord prop.boundsMax
-    in
-    Mat4.makeTranslate3 (-(lo.x + hi.x) / 2) -lo.y (-(lo.z + hi.z) / 2)
+    prop.propSize
 
 
 uniformFit : Float -> Float -> PropModel -> Mat4
@@ -443,28 +445,28 @@ uniformFit target extent prop =
         s =
             target / max 1.0e-6 extent
     in
-    Mat4.mul (Mat4.makeScale3 s s s) (base prop)
+    Mat4.mul (Mat4.makeScale3 s s s) prop.baseMatrix
 
 
 {-| Base on the origin, scaled evenly to `metres` tall.
 -}
 fitHeight : Float -> PropModel -> Mat4
 fitHeight metres prop =
-    uniformFit metres (Vec3.getY (size prop)) prop
+    uniformFit metres (Vec3.getY prop.propSize) prop
 
 
 {-| Base on the origin, scaled evenly to `metres` across (X).
 -}
 fitWidth : Float -> PropModel -> Mat4
 fitWidth metres prop =
-    uniformFit metres (Vec3.getX (size prop)) prop
+    uniformFit metres (Vec3.getX prop.propSize) prop
 
 
 {-| Base on the origin, scaled evenly to `metres` long (Z).
 -}
 fitLength : Float -> PropModel -> Mat4
 fitLength metres prop =
-    uniformFit metres (Vec3.getZ (size prop)) prop
+    uniformFit metres (Vec3.getZ prop.propSize) prop
 
 
 {-| Base on the origin, stretched to a box of `width` x `height` x `depth`
@@ -474,9 +476,9 @@ fitBox : { width : Float, height : Float, depth : Float } -> PropModel -> Mat4
 fitBox box prop =
     let
         s =
-            Vec3.toRecord (size prop)
+            Vec3.toRecord prop.propSize
     in
-    Mat4.mul (Mat4.makeScale3 (box.width / max 1.0e-6 s.x) (box.height / max 1.0e-6 s.y) (box.depth / max 1.0e-6 s.z)) (base prop)
+    Mat4.mul (Mat4.makeScale3 (box.width / max 1.0e-6 s.x) (box.height / max 1.0e-6 s.y) (box.depth / max 1.0e-6 s.z)) prop.baseMatrix
 
 
 

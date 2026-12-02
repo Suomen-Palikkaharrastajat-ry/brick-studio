@@ -187,6 +187,7 @@ type alias InstancedScene =
     , proxyChunks : List ProxyChunk
     , chunkCell : Float
     , chunkIndex : Dict ( Int, Int, Int ) ProxyChunk
+    , chunkList : List ( ( Int, Int, Int ), ProxyChunk )
     , boundsMin : Vec3
     , boundsMax : Vec3
     }
@@ -381,6 +382,7 @@ buildFrom cache sourced =
     , proxyChunks = Dict.values chunkIndex
     , chunkCell = cell
     , chunkIndex = chunkIndex
+    , chunkList = Dict.toList chunkIndex
     , boundsMin = boundsMin
     , boundsMax = boundsMax
     }
@@ -428,6 +430,7 @@ replaceSource cache source raws scene =
         , placements = placements
         , proxyChunks = Dict.values chunkIndex
         , chunkIndex = chunkIndex
+        , chunkList = Dict.toList chunkIndex
         , boundsMin = boundsMin
         , boundsMax = boundsMax
     }
@@ -1146,21 +1149,21 @@ proxyEntities frustum resolvedCells uniforms isGhost scene =
             else
                 [ DepthTest.default, WebGL.Settings.cullFace WebGL.Settings.back ]
     in
-    scene.chunkIndex
-        |> Dict.toList
-        |> List.filter
+    scene.chunkList
+        |> List.filterMap
             (\( key, chunk ) ->
-                not (Set.member key resolvedCells)
-                    && sphereInFrustum frustum chunk.center chunk.radius
-            )
-        |> List.map
-            (\( _, chunk ) ->
-                WebGL.entityWith
-                    settings
-                    Shader.vertexShader
-                    Shader.fragmentShader
-                    chunk.mesh
-                    uniforms
+                if not (Set.member key resolvedCells) && sphereInFrustum frustum chunk.center chunk.radius then
+                    Just
+                        (WebGL.entityWith
+                            settings
+                            Shader.vertexShader
+                            Shader.fragmentShader
+                            chunk.mesh
+                            uniforms
+                        )
+
+                else
+                    Nothing
             )
 
 

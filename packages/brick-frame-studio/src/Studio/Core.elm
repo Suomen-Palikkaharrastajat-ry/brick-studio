@@ -4162,4 +4162,4 @@ previewScene fixes scene =
                 )
                 scene.placements
     in
-    { scene | placements = ghosts, proxyChunks = [], chunkIndex = Dict.empty }
+    { scene | placements = ghosts, proxyChunks = [], chunkIndex = Dict.empty, chunkList = [] }

@@ -239,6 +239,7 @@ type alias Model =
     , partsTotal : Int
     , scene : Maybe Scene
     , instancedScene : Maybe InstancedScene
+    , visibleInstancedScene : Maybe InstancedScene
     , modelBounds : Maybe ModelBounds
     , submodelNames : Set String
     , refineFrames : Int
@@ -369,6 +370,7 @@ init config =
       , partsTotal = 0
       , scene = Nothing
       , instancedScene = Nothing
+      , visibleInstancedScene = Nothing
       , modelBounds = Nothing
       , submodelNames = Set.empty
       , refineFrames = 0
@@ -2349,6 +2351,7 @@ beginLoad { lines, cache, submodelNames, document } model =
                 , partsLoaded = 0
                 , scene = Nothing
                 , instancedScene = Nothing
+                , visibleInstancedScene = Nothing
                 , modelBounds = Nothing
                 , errorMsg = Nothing
                 , dragTravel = 0.0
@@ -2492,12 +2495,14 @@ reconcile model =
 
             else
                 ( frameEditedScene
-                    { model
-                        | instancedScene = Just nextScene
-                        , sync = Just nextState
-                        , activeSources = nextActiveSources
-                        , partCache = Resolve.markLoading plan.missing model.partCache
-                    }
+                    (syncVisibleInstancedScene
+                        { model
+                            | instancedScene = Just nextScene
+                            , sync = Just nextState
+                            , activeSources = nextActiveSources
+                            , partCache = Resolve.markLoading plan.missing model.partCache
+                        }
+                    )
                 , fetchPending model.resolverConfig plan.missing
                 )
 
@@ -2583,14 +2588,15 @@ finishLoadingDocument document model =
             Sync.initialState document ready sourced
 
         loaded =
-            { model
-                | instancedScene = Just instanced
-                , scene = Nothing
-                , sync = Just { initialSync | activePath = model.activePath }
-                , loadPhase = Ready
-                , loadingProgressPct = 100
-                , loadingProgressTick = Nothing
-            }
+            syncVisibleInstancedScene
+                { model
+                    | instancedScene = Just instanced
+                    , scene = Nothing
+                    , sync = Just { initialSync | activePath = model.activePath }
+                    , loadPhase = Ready
+                    , loadingProgressPct = 100
+                    , loadingProgressTick = Nothing
+                }
 
         -- A document that was edited while loading may differ from `document`.
         ( reconciled, cmd ) =
@@ -3132,15 +3138,16 @@ finishLoadingInstanced placements model =
                 CameraManual ->
                     Framing.applyZoomRange model.width model.height bounds.radius model.camera
     in
-    ( { model
-        | camera = nextCamera
-        , scene = Nothing
-        , instancedScene = Just instanced
-        , modelBounds = Just bounds
-        , loadPhase = Ready
-        , loadingProgressPct = 100
-        , loadingProgressTick = Nothing
-      }
+    ( syncVisibleInstancedScene
+        { model
+            | camera = nextCamera
+            , scene = Nothing
+            , instancedScene = Just instanced
+            , modelBounds = Just bounds
+            , loadPhase = Ready
+            , loadingProgressPct = 100
+            , loadingProgressTick = Nothing
+        }
     , Cmd.none
     , [ LargeModel (List.length placements), ModelReady ]
     )
@@ -3382,7 +3389,19 @@ cell is that small) are still drawn by that chunk.
 -}
 setHiddenSources : Set Int -> Model -> Model
 setHiddenSources sources model =
-    { model | hiddenSources = sources }
+    if sources == model.hiddenSources then
+        model
+
+    else
+        syncVisibleInstancedScene { model | hiddenSources = sources }
+
+
+syncVisibleInstancedScene : Model -> Model
+syncVisibleInstancedScene model =
+    { model
+        | visibleInstancedScene =
+            Maybe.map (withoutHidden model.hiddenSources) model.instancedScene
+    }
 
 
 {-| The `captureRender` request for the offline path tracer: the viewport's
@@ -3657,7 +3676,7 @@ view config model =
             toFloat model.width / toFloat model.height
 
         entities =
-            case ( model.scene, model.instancedScene ) of
+            case ( model.scene, model.visibleInstancedScene ) of
                 ( Just scene, _ ) ->
                     Scene.renderSceneWithStyle scene model.camera model.renderStyle model.width model.height
                         ++ config.extraEntities model.camera model.renderStyle aspect
@@ -3671,7 +3690,7 @@ view config model =
                         , coarsen = config.coarsenWhileMoving && model.refineFrames > 0
                         , activeSources = model.activeSources
                         }
-                        (withoutHidden model.hiddenSources instanced)
+                        instanced
                         ++ config.extraEntities model.camera model.renderStyle aspect
 
                 ( Nothing, Nothing ) ->

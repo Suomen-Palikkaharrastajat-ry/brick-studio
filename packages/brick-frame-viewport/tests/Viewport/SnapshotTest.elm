@@ -83,6 +83,7 @@ instanced =
     , proxyChunks = []
     , chunkCell = 200
     , chunkIndex = Dict.empty
+    , chunkList = []
     , boundsMin = Vec3.vec3 0 0 0
     , boundsMax = Vec3.vec3 110 10 0
     }
