@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install fflate for url-hash-codec
+        run: npm install --no-save fflate
+
       - name: Run shared game runtime JS tests
         run: make test-game-js
 
