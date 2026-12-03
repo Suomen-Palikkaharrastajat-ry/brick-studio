@@ -309,10 +309,17 @@ void main() {
 let glContext = null
 
 function getGl() {
-  if (glContext) return glContext
+  if (glContext) {
+    if (!glContext.gl.isContextLost?.()) return glContext
+    glContext = null
+  }
   const canvas = typeof OffscreenCanvas !== 'undefined'
     ? new OffscreenCanvas(SIZE, SIZE)
     : Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE })
+  canvas.addEventListener?.('webglcontextlost', (event) => {
+    event.preventDefault?.()
+    if (glContext?.canvas === canvas) glContext = null
+  })
   const gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false })
   if (!gl) return null
 

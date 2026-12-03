@@ -77,15 +77,27 @@ export function setupGameRuntime(ports, options = {}) {
     window.addEventListener('touchstart', unlockAudioOnce, { passive: true })
 
     ports?.updateAudioState?.subscribe((state) => {
-      audioEngine.updateContinuous(state)
+      try {
+        audioEngine.updateContinuous(state)
+      } catch (err) {
+        console.warn('[game-runtime] updateAudioState failed', err)
+      }
     })
 
     ports?.playSfx?.subscribe((event) => {
-      audioEngine.playSfx(event)
+      try {
+        audioEngine.playSfx(event)
+      } catch (err) {
+        console.warn('[game-runtime] playSfx failed', err)
+      }
     })
 
     ports?.setAudioMuted?.subscribe((nextMuted) => {
-      audioEngine.setMuted(nextMuted)
+      try {
+        audioEngine.setMuted(nextMuted)
+      } catch (err) {
+        console.warn('[game-runtime] setAudioMuted failed', err)
+      }
       try {
         window.localStorage.setItem(audioKey, nextMuted ? '1' : '0')
       } catch {}

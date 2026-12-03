@@ -879,11 +879,19 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   })
 
   ports?.sendMultiplayerTelemetry?.subscribe((telemetry) => {
-    sendTelemetry(telemetry)
+    try {
+      sendTelemetry(telemetry)
+    } catch (err) {
+      console.warn('[multiplayer] sendMultiplayerTelemetry failed', err)
+    }
   })
 
   ports?.sendMultiplayerEvents?.subscribe((events) => {
-    sendEvents(events)
+    try {
+      sendEvents(events)
+    } catch (err) {
+      console.warn('[multiplayer] sendMultiplayerEvents failed', err)
+    }
   })
 
   ports?.startMultiplayerCountdown?.subscribe(() => {

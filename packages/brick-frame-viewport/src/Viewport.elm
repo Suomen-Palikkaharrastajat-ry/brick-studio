@@ -3704,6 +3704,7 @@ view config model =
         ]
         ([ Attr.width model.width
          , Attr.height model.height
+         , Attr.attribute "data-webgl-release" ""
          , Attr.style "display" "block"
          , Attr.style "width" "100%"
          , Attr.style "height" "100%"

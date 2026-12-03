@@ -77,6 +77,7 @@ export function initWebglRecovery({
       notice.show(text().reloading)
       timers.setTimeout(reload, RELOAD_DELAY_MS)
     } else {
+      pending = false
       notice.show(text().stuck, { label: text().button, onClick: reload })
     }
   }
