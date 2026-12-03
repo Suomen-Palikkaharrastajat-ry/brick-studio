@@ -85,8 +85,8 @@ mergeTests =
         green =
             vec4 0 1 0 1
 
-        positions prop =
-            List.concatMap (\( a, b, c ) -> [ a.position, b.position, c.position ]) prop.scene.surface
+        positions surface =
+            List.concatMap (\( a, b, c ) -> [ a.position, b.position, c.position ]) surface
 
         close a b =
             Vec3.distance a b < 1.0e-6
@@ -99,24 +99,30 @@ mergeTests =
     , test "every placement's triangles are baked at its model matrix" <|
         \_ ->
             let
+                placements =
+                    [ { prop = mixedProp, model = Mat4.identity, tint = green }
+                    , { prop = mixedProp, model = Mat4.makeTranslate3 100 0 0, tint = green }
+                    , { prop = redProp, model = Mat4.makeScale3 2 2 2, tint = green }
+                    ]
+
                 merged =
-                    BrickProps.merge
-                        [ { prop = mixedProp, model = Mat4.identity, tint = green }
-                        , { prop = mixedProp, model = Mat4.makeTranslate3 100 0 0, tint = green }
-                        , { prop = redProp, model = Mat4.makeScale3 2 2 2, tint = green }
-                        ]
+                    BrickProps.merge placements
+
+                baked =
+                    BrickProps.mergeTriangles placements
 
                 original =
-                    positions mixedProp
+                    positions mixedProp.scene.surface
             in
             Expect.all
                 [ \m -> Expect.equal 3 m.triangleCount
-                , \m -> Expect.equal 3 (List.length m.scene.surface)
-                , \m ->
+                , \m -> Expect.equal [] m.scene.surface
+                , \_ -> Expect.equal 3 (List.length baked)
+                , \_ ->
                     Expect.equal True
                         (List.all identity
                             (List.map2 close
-                                (positions m)
+                                (positions baked)
                                 (original
                                     ++ List.map (Vec3.add (vec3 100 0 0)) original
                                     ++ List.map (Vec3.scale 2) original
@@ -131,14 +137,14 @@ mergeTests =
     , test "the tint is painted into colour-16 parts only, and nothing inherits after" <|
         \_ ->
             let
-                merged =
-                    BrickProps.merge
+                baked =
+                    BrickProps.mergeTriangles
                         [ { prop = mixedProp, model = Mat4.identity, tint = green }
                         , { prop = redProp, model = Mat4.identity, tint = green }
                         ]
 
                 colours =
-                    List.map (\( a, _, _ ) -> ( a.color, a.inherit )) merged.scene.surface
+                    List.map (\( a, _, _ ) -> ( a.color, a.inherit )) baked
 
                 red =
                     List.filterMap (\( a, _, _ ) -> Just a.color) redProp.scene.surface
@@ -156,7 +162,7 @@ mergeTests =
                     List.map (\( a, _, _ ) -> Vec3.normalize (Mat4.transform (Mat4.makeRotate (pi / 2) (vec3 0 1 0)) a.normal)) mixedProp.scene.surface
 
                 got =
-                    List.map (\( a, _, _ ) -> a.normal) (BrickProps.merge [ { prop = mixedProp, model = quarterTurn, tint = green } ]).scene.surface
+                    List.map (\( a, _, _ ) -> a.normal) (BrickProps.mergeTriangles [ { prop = mixedProp, model = quarterTurn, tint = green } ])
             in
             Expect.equal True (List.all identity (List.map2 close expected got) && List.length got == 1)
     , test "a mirrored placement has its winding reversed" <|
@@ -165,13 +171,13 @@ mergeTests =
                 mirror =
                     Mat4.makeScale3 -1 1 1
 
-                firstOf prop =
-                    List.head prop.scene.surface |> Maybe.map (\( a, b, c ) -> [ a.position, b.position, c.position ])
+                firstOf surface =
+                    List.head surface |> Maybe.map (\( a, b, c ) -> [ a.position, b.position, c.position ])
 
                 expected =
-                    firstOf mixedProp |> Maybe.map (\ps -> List.map (Mat4.transform mirror) ps)
+                    firstOf mixedProp.scene.surface |> Maybe.map (\ps -> List.map (Mat4.transform mirror) ps)
             in
-            case ( expected, firstOf (BrickProps.merge [ { prop = mixedProp, model = mirror, tint = green } ]) ) of
+            case ( expected, firstOf (BrickProps.mergeTriangles [ { prop = mixedProp, model = mirror, tint = green } ]) ) of
                 ( Just [ a, b, c ], Just [ a2, b2, c2 ] ) ->
                     Expect.equal [ True, True, True ] [ close a a2, close c b2, close b c2 ]
 

@@ -12,6 +12,7 @@ module Game.BrickProps exposing
     , fitLength
     , fitWidth
     , merge
+    , mergeTriangles
     , progress
     , refresh
     , refreshWith
@@ -266,16 +267,28 @@ merge : List { prop : PropModel, model : Mat4, tint : Vec4 } -> PropModel
 merge placements =
     let
         triangles =
-            List.concatMap bakePlacement placements
+            mergeTriangles placements
 
         ( boundsMin, boundsMax ) =
             trianglesBounds triangles
+
+        scene =
+            Scene.buildStaticScene triangles (List.all (\p -> p.prop.scene.bfcCertified) placements)
     in
+    -- Static merged scenery never uses `scene.surface` again, so clear it to
+    -- avoid retaining duplicate triangle lists in the Elm/JS heap.
     makePropModel
-        (Scene.buildStaticScene triangles (List.all (\p -> p.prop.scene.bfcCertified) placements))
+        { scene | surface = [] }
         boundsMin
         boundsMax
         (List.length triangles)
+
+
+{-| Bake a list of placed props into transformed world-space triangles.
+-}
+mergeTriangles : List { prop : PropModel, model : Mat4, tint : Vec4 } -> List ( Vertex, Vertex, Vertex )
+mergeTriangles placements =
+    List.concatMap bakePlacement placements
 
 
 bakePlacement : { prop : PropModel, model : Mat4, tint : Vec4 } -> List ( Vertex, Vertex, Vertex )

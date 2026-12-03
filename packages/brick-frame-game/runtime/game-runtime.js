@@ -125,6 +125,12 @@ export function setupGameRuntime(ports, options = {}) {
 
   // 4. Device orientation & tilt steering
   let tiltAttached = false
+  let lastSentGamma = null
+  let lastSentBeta = null
+  function resetTiltDeadband() {
+    lastSentGamma = null
+    lastSentBeta = null
+  }
   function sendTilt(event) {
     const hasAngles = typeof event.gamma === 'number' || typeof event.beta === 'number'
     const rawGamma = typeof event.gamma === 'number' ? event.gamma : 0
@@ -136,6 +142,16 @@ export function setupGameRuntime(ports, options = {}) {
       const clamped = Math.max(-45, Math.min(45, steerGamma))
       ports?.tiltOrientationReceived?.send(clamped / 45.0)
     } else {
+      if (
+        lastSentGamma !== null &&
+        lastSentBeta !== null &&
+        Math.abs(steerGamma - lastSentGamma) < 0.5 &&
+        Math.abs(pitchBeta - lastSentBeta) < 0.5
+      ) {
+        return
+      }
+      lastSentGamma = steerGamma
+      lastSentBeta = pitchBeta
       ports?.tiltOrientationReceived?.send({
         available: hasAngles,
         gamma: steerGamma,
@@ -147,6 +163,7 @@ export function setupGameRuntime(ports, options = {}) {
   function attachTiltListener() {
     if (tiltAttached) return
     tiltAttached = true
+    resetTiltDeadband()
     window.addEventListener('deviceorientation', sendTilt, true)
   }
 
@@ -159,19 +176,26 @@ export function setupGameRuntime(ports, options = {}) {
         const result = await DeviceOrientationEvent.requestPermission()
         if (result === 'granted') {
           attachTiltListener()
-        } else if (tiltFormat === 'normalized') {
+        } else {
+          resetTiltDeadband()
+          if (tiltFormat === 'normalized') {
+            ports?.tiltOrientationReceived?.send(0)
+          } else {
+            ports?.tiltOrientationReceived?.send({ available: false, gamma: 0, beta: 0 })
+          }
+        }
+      } else if (typeof window !== 'undefined' && 'ondeviceorientation' in window) {
+        attachTiltListener()
+      } else {
+        resetTiltDeadband()
+        if (tiltFormat === 'normalized') {
           ports?.tiltOrientationReceived?.send(0)
         } else {
           ports?.tiltOrientationReceived?.send({ available: false, gamma: 0, beta: 0 })
         }
-      } else if (typeof window !== 'undefined' && 'ondeviceorientation' in window) {
-        attachTiltListener()
-      } else if (tiltFormat === 'normalized') {
-        ports?.tiltOrientationReceived?.send(0)
-      } else {
-        ports?.tiltOrientationReceived?.send({ available: false, gamma: 0, beta: 0 })
       }
     } catch {
+      resetTiltDeadband()
       if (tiltFormat === 'normalized') {
         ports?.tiltOrientationReceived?.send(0)
       } else {
