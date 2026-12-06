@@ -7,6 +7,7 @@ port module Game.Ports exposing
     , decodeBinaryHash
     , fileContentReceived
     , fileLoadError
+    , gamepadState
     , geometryFlattenFailed
     , geometryFlattened
     , hashChanged
@@ -48,6 +49,7 @@ Port names are global, so `main.js` sees the same `app.ports` either way.
 
 -}
 
+import Game.Gamepad as Gamepad
 import Json.Decode
 import Json.Encode
 
@@ -247,3 +249,10 @@ port qrCodeScanned : (String -> msg) -> Sub msg
 {-| QR scanner error or permission denied message.
 -}
 port qrScannerError : (String -> msg) -> Sub msg
+
+
+{-| Standard gamepad snapshot from `gamepad.js`, sent for slots 0 and 1
+whenever a connected controller's sticks, triggers or buttons change (and
+once as disconnected when it leaves).
+-}
+port gamepadState : (Gamepad.State -> msg) -> Sub msg

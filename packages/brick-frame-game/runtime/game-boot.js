@@ -21,6 +21,7 @@ import {
   decodeHashToByteArray,
   setupGameRuntime,
 } from './game-runtime.js'
+import { setupGamepad } from './gamepad.js'
 import { setupTiltSteer } from './tilt-steer.js'
 
 const DEFAULT_LDRAW_BASE = 'https://catalog.palikkaharrastajat.fi/raw'
@@ -114,5 +115,7 @@ export function bootGame({
     setupTiltSteer(ports, tiltSteer)
   }
 
-  return { runtime, ports, audioEngine, multiplayer, qrScanner }
+  const gamepad = setupGamepad(ports, { audioEngine })
+
+  return { runtime, ports, audioEngine, multiplayer, qrScanner, gamepad }
 }
