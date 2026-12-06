@@ -47,6 +47,7 @@ module Studio.Core exposing
     , isGlued
     , lightDirection
     , lowerSelected
+    , orbitCamera
     , partBox
     , partOrder
     , pasteClipboard
@@ -628,6 +629,14 @@ of panning, while spreading or pinching the fingers still zooms; see
 setTwoFingerOrbits : Bool -> Model -> Model
 setTwoFingerOrbits enabled model =
     { model | viewport = Viewport.setTwoFingerOrbits enabled model.viewport }
+
+
+{-| Orbit and zoom the viewport camera programmatically (for example from a
+gamepad's right stick).
+-}
+orbitCamera : Float -> Float -> Float -> Model -> Model
+orbitCamera azimuthDelta elevationDelta zoomRatio model =
+    { model | viewport = Viewport.orbitCamera azimuthDelta elevationDelta zoomRatio model.viewport }
 
 
 {-| Keep the viewport's `secondFingerShift` flag in sync with an active drag in

@@ -156,7 +156,7 @@ test('selectGamepads filters phantom HID entries and prioritizes standard mappin
 test('readStandardGamepad maps Xbox buttons, triggers and sticks', () => {
   const pad = makeStandardPad({
     axes: [0.575, -0.575, 0.05, 1],
-    pressed: [0, 3, 4, 9, 12, 14],
+    pressed: [0, 3, 4, 9, 10, 11, 12, 14],
     values: { 6: 0.54, 7: 1 },
   })
   const state = readStandardGamepad(pad, 0)
@@ -171,6 +171,8 @@ test('readStandardGamepad maps Xbox buttons, triggers and sticks', () => {
   assert.equal(state.y, true)
   assert.equal(state.lb, true)
   assert.equal(state.start, true)
+  assert.equal(state.l3, true)
+  assert.equal(state.r3, true)
   assert.equal(state.dpadUp, true)
   assert.equal(state.dpadLeft, true)
 })
@@ -186,13 +188,17 @@ test('stateChanged suppresses sub-epsilon jitter but always sends return to exac
   assert.equal(stateChanged(exactZero, nearZero), true)
 })
 
-test('setupGamepad handles Safari delayed activation, audio unlock, blur, visibility and disconnect', () => {
+test('setupGamepad handles Safari delayed activation, onFirstConnect, audio unlock, blur, visibility and disconnect', () => {
   const env = createFakeEnv([])
+  let firstConnectCalls = 0
   const gp = setupGamepad(env.ports, {
     win: env.win,
     nav: env.nav,
     doc: env.doc,
     audioEngine: env.audioEngine,
+    onFirstConnect: () => {
+      firstConnectCalls += 1
+    },
     idlePollMs: 0,
     requestFrame: env.requestFrame,
     cancelFrame: env.cancelFrame,
@@ -201,11 +207,13 @@ test('setupGamepad handles Safari delayed activation, audio unlock, blur, visibi
   // No pads initially -> nothing sent and no rAF scheduled
   assert.equal(env.sent.length, 0)
   assert.equal(env.frameQueue.length, 0)
+  assert.equal(firstConnectCalls, 0)
 
   // Safari activates gamepad on first button press (e.g. A held on wakeup)
   env.setPads([makeStandardPad({ pressed: [0] })])
   gp.poll()
 
+  assert.equal(firstConnectCalls, 1)
   assert.equal(env.sent.length, 1)
   assert.equal(env.sent[0].connected, true)
   assert.equal(env.sent[0].a, true)

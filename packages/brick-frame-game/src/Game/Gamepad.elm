@@ -5,6 +5,10 @@ module Game.Gamepad exposing
     , empty
     , init
     , isConnected
+    , navDown
+    , navLeft
+    , navRight
+    , navUp
     , noEdges
     , release
     , state
@@ -42,6 +46,8 @@ type alias State =
     , rb : Bool
     , back : Bool
     , start : Bool
+    , l3 : Bool
+    , r3 : Bool
     , dpadUp : Bool
     , dpadDown : Bool
     , dpadLeft : Bool
@@ -50,8 +56,8 @@ type alias State =
 
 
 {-| Single-frame rising edges (`False -> True`) derived by `update`.
-Analog triggers `lt` and `rt` use Schmitt-trigger hysteresis so holding a
-trigger near the threshold never double-fires.
+Analog triggers `lt` and `rt` and Left Stick directional flicks use
+Schmitt-trigger hysteresis so holding near a threshold never double-fires.
 -}
 type alias Edges =
     { a : Bool
@@ -64,21 +70,31 @@ type alias Edges =
     , rt : Bool
     , back : Bool
     , start : Bool
+    , l3 : Bool
+    , r3 : Bool
     , dpadUp : Bool
     , dpadDown : Bool
     , dpadLeft : Bool
     , dpadRight : Bool
+    , stickLeft : Bool
+    , stickRight : Bool
+    , stickUp : Bool
+    , stickDown : Bool
     }
 
 
 {-| Stateful controller tracker storing the last snapshot and latched analog
-trigger states for rising-edge detection.
+trigger and Left Stick directional states for rising-edge detection.
 -}
 type Pad
     = Pad
         { state : State
         , ltDown : Bool
         , rtDown : Bool
+        , stickLeftDown : Bool
+        , stickRightDown : Bool
+        , stickUpDown : Bool
+        , stickDownDown : Bool
         }
 
 
@@ -90,6 +106,16 @@ triggerPressThreshold =
 triggerReleaseThreshold : Float
 triggerReleaseThreshold =
     0.25
+
+
+stickPressThreshold : Float
+stickPressThreshold =
+    0.55
+
+
+stickReleaseThreshold : Float
+stickReleaseThreshold =
+    0.3
 
 
 {-| Disconnected neutral snapshot for slot 0.
@@ -112,6 +138,8 @@ empty =
     , rb = False
     , back = False
     , start = False
+    , l3 = False
+    , r3 = False
     , dpadUp = False
     , dpadDown = False
     , dpadLeft = False
@@ -127,10 +155,14 @@ init =
         { state = empty
         , ltDown = False
         , rtDown = False
+        , stickLeftDown = False
+        , stickRightDown = False
+        , stickUpDown = False
+        , stickDownDown = False
         }
 
 
-{-| Record of `False` edges when no button or trigger newly pressed.
+{-| Record of `False` edges when no button, trigger or stick flick newly pressed.
 -}
 noEdges : Edges
 noEdges =
@@ -144,10 +176,16 @@ noEdges =
     , rt = False
     , back = False
     , start = False
+    , l3 = False
+    , r3 = False
     , dpadUp = False
     , dpadDown = False
     , dpadLeft = False
     , dpadRight = False
+    , stickLeft = False
+    , stickRight = False
+    , stickUp = False
+    , stickDown = False
     }
 
 
@@ -174,6 +212,10 @@ release (Pad inner) =
         { state = { empty | slot = inner.state.slot, connected = inner.state.connected }
         , ltDown = False
         , rtDown = False
+        , stickLeftDown = False
+        , stickRightDown = False
+        , stickUpDown = False
+        , stickDownDown = False
         }
 
 
@@ -189,13 +231,13 @@ clampState s =
     }
 
 
-nextTriggerDown : Bool -> Float -> Bool
-nextTriggerDown wasDown value =
+nextHysteresisDown : Float -> Float -> Bool -> Float -> Bool
+nextHysteresisDown pressThresh releaseThresh wasDown value =
     if wasDown then
-        value >= triggerReleaseThreshold
+        value >= releaseThresh
 
     else
-        value >= triggerPressThreshold
+        value >= pressThresh
 
 
 {-| Fold a newly arrived `State` snapshot into `Pad`, returning the updated
@@ -208,6 +250,10 @@ update rawNext (Pad prev) =
             { state = { empty | slot = rawNext.slot, connected = False }
             , ltDown = False
             , rtDown = False
+            , stickLeftDown = False
+            , stickRightDown = False
+            , stickUpDown = False
+            , stickDownDown = False
             }
         , noEdges
         )
@@ -221,10 +267,22 @@ update rawNext (Pad prev) =
                 prev.state
 
             nextLtDown =
-                nextTriggerDown prev.ltDown next.lt
+                nextHysteresisDown triggerPressThreshold triggerReleaseThreshold prev.ltDown next.lt
 
             nextRtDown =
-                nextTriggerDown prev.rtDown next.rt
+                nextHysteresisDown triggerPressThreshold triggerReleaseThreshold prev.rtDown next.rt
+
+            nextStickLeftDown =
+                nextHysteresisDown stickPressThreshold stickReleaseThreshold prev.stickLeftDown -next.leftX
+
+            nextStickRightDown =
+                nextHysteresisDown stickPressThreshold stickReleaseThreshold prev.stickRightDown next.leftX
+
+            nextStickUpDown =
+                nextHysteresisDown stickPressThreshold stickReleaseThreshold prev.stickUpDown -next.leftY
+
+            nextStickDownDown =
+                nextHysteresisDown stickPressThreshold stickReleaseThreshold prev.stickDownDown next.leftY
 
             edges =
                 { a = next.a && not prevState.a
@@ -237,19 +295,57 @@ update rawNext (Pad prev) =
                 , rt = nextRtDown && not prev.rtDown
                 , back = next.back && not prevState.back
                 , start = next.start && not prevState.start
+                , l3 = next.l3 && not prevState.l3
+                , r3 = next.r3 && not prevState.r3
                 , dpadUp = next.dpadUp && not prevState.dpadUp
                 , dpadDown = next.dpadDown && not prevState.dpadDown
                 , dpadLeft = next.dpadLeft && not prevState.dpadLeft
                 , dpadRight = next.dpadRight && not prevState.dpadRight
+                , stickLeft = nextStickLeftDown && not prev.stickLeftDown
+                , stickRight = nextStickRightDown && not prev.stickRightDown
+                , stickUp = nextStickUpDown && not prev.stickUpDown
+                , stickDown = nextStickDownDown && not prev.stickDownDown
                 }
         in
         ( Pad
             { state = next
             , ltDown = nextLtDown
             , rtDown = nextRtDown
+            , stickLeftDown = nextStickLeftDown
+            , stickRightDown = nextStickRightDown
+            , stickUpDown = nextStickUpDown
+            , stickDownDown = nextStickDownDown
             }
         , edges
         )
+
+
+{-| Whether the player newly pressed left on either D-Pad or Left Stick.
+-}
+navLeft : Edges -> Bool
+navLeft edges =
+    edges.dpadLeft || edges.stickLeft
+
+
+{-| Whether the player newly pressed right on either D-Pad or Left Stick.
+-}
+navRight : Edges -> Bool
+navRight edges =
+    edges.dpadRight || edges.stickRight
+
+
+{-| Whether the player newly pressed up on either D-Pad or Left Stick.
+-}
+navUp : Edges -> Bool
+navUp edges =
+    edges.dpadUp || edges.stickUp
+
+
+{-| Whether the player newly pressed down on either D-Pad or Left Stick.
+-}
+navDown : Edges -> Bool
+navDown edges =
+    edges.dpadDown || edges.stickDown
 
 
 {-| Analog steering value `-1.0` (left) .. `1.0` (right). D-Pad left/right

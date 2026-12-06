@@ -31,6 +31,8 @@ const BUTTON_KEYS = [
   'rb',
   'back',
   'start',
+  'l3',
+  'r3',
   'dpadUp',
   'dpadDown',
   'dpadLeft',
@@ -135,6 +137,8 @@ export function neutralState(slot = 0, connected = false) {
     rb: false,
     back: false,
     start: false,
+    l3: false,
+    r3: false,
     dpadUp: false,
     dpadDown: false,
     dpadLeft: false,
@@ -171,6 +175,8 @@ export function readStandardGamepad(pad, slot = 0) {
     rb: readButton(buttons[5]),
     back: readButton(buttons[8]),
     start: readButton(buttons[9]),
+    l3: readButton(buttons[10]),
+    r3: readButton(buttons[11]),
     dpadUp: readButton(buttons[12]),
     dpadDown: readButton(buttons[13]),
     dpadLeft: readButton(buttons[14]),
@@ -219,6 +225,7 @@ export function setupGamepad(ports, options = {}) {
   const nav = options.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
   const doc = options.doc ?? (typeof document !== 'undefined' ? document : undefined)
   const audioEngine = options.audioEngine
+  const onFirstConnect = options.onFirstConnect
   const maxSlots = options.maxSlots ?? MAX_SLOTS
   const idlePollMs = options.idlePollMs ?? 500
   const requestFrame =
@@ -234,6 +241,7 @@ export function setupGamepad(ports, options = {}) {
 
   const lastSent = new Array(maxSlots).fill(null)
   let stopped = false
+  let firstConnectFired = false
   let rafId = null
   let idleTimer = null
 
@@ -300,6 +308,13 @@ export function setupGamepad(ports, options = {}) {
       return
     }
     const selected = selectGamepads(rawPads, maxSlots)
+
+    if (selected.length > 0 && !firstConnectFired) {
+      firstConnectFired = true
+      try {
+        onFirstConnect?.(selected)
+      } catch {}
+    }
 
     for (let slot = 0; slot < maxSlots; slot += 1) {
       const pad = selected[slot]

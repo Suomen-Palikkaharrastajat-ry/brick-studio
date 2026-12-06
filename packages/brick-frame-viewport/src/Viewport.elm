@@ -18,6 +18,7 @@ module Viewport exposing
     , lightDirection
     , loadDocument
     , needsAnimationFrame
+    , orbitCamera
     , panCurrentGesture
     , pickBodyPoint
     , pickPoint
@@ -1758,6 +1759,33 @@ pinch-zoom and twist-rotate (viewer, studio).
 setTwoFingerOrbits : Bool -> Model -> Model
 setTwoFingerOrbits enabled model =
     { model | twoFingerOrbits = enabled }
+
+
+{-| Orbit and zoom the camera programmatically (for example from a gamepad's
+right stick). Cancels any running pivot tween and switches to `CameraManual`.
+-}
+orbitCamera : Float -> Float -> Float -> Model -> Model
+orbitCamera azimuthDelta elevationDelta zoomRatio model =
+    let
+        orbited =
+            if azimuthDelta /= 0 || elevationDelta /= 0 then
+                Camera.orbitBy azimuthDelta elevationDelta model.camera
+
+            else
+                model.camera
+
+        zoomed =
+            if zoomRatio /= 1.0 && zoomRatio > 0 then
+                Camera.zoomByRatio zoomRatio orbited
+
+            else
+                orbited
+    in
+    { model
+        | camera = zoomed
+        , pivotTween = Nothing
+        , cameraMode = CameraManual
+    }
 
 
 {-| Take the current mouse or touch gesture for the host: the camera stops

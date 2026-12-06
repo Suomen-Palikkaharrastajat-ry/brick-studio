@@ -137,4 +137,29 @@ suite =
                     , \_ -> Expect.equal False (Gamepad.walkForward { connectedEmpty | connected = False, dpadUp = True })
                     ]
                     ()
+        , test "L3, R3 and Left Stick directional flicks produce single-frame navigation edges with hysteresis" <|
+            \_ ->
+                let
+                    ( p1, e1 ) =
+                        Gamepad.update { connectedEmpty | leftX = 0.6, l3 = True, r3 = True } Gamepad.init
+
+                    ( p2, e2 ) =
+                        Gamepad.update { connectedEmpty | leftX = 0.4, l3 = True, r3 = True } p1
+
+                    ( p3, e3 ) =
+                        Gamepad.update { connectedEmpty | leftX = 0.25 } p2
+
+                    ( _, e4 ) =
+                        Gamepad.update { connectedEmpty | leftX = 0.6 } p3
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (Gamepad.navRight e1)
+                    , \_ -> Expect.equal True e1.l3
+                    , \_ -> Expect.equal True e1.r3
+                    , \_ -> Expect.equal False (Gamepad.navRight e2)
+                    , \_ -> Expect.equal False e2.l3
+                    , \_ -> Expect.equal False (Gamepad.navRight e3)
+                    , \_ -> Expect.equal True (Gamepad.navRight e4)
+                    ]
+                    ()
         ]

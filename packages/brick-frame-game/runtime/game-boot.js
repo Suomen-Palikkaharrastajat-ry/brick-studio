@@ -21,6 +21,7 @@ import {
   decodeHashToByteArray,
   setupGameRuntime,
 } from './game-runtime.js'
+import { createFullscreenPrompt } from './fullscreen-prompt.js'
 import { setupGamepad } from './gamepad.js'
 import { setupTiltSteer } from './tilt-steer.js'
 
@@ -115,7 +116,11 @@ export function bootGame({
     setupTiltSteer(ports, tiltSteer)
   }
 
-  const gamepad = setupGamepad(ports, { audioEngine })
+  const fullscreenPrompt = createFullscreenPrompt({ readLanguage })
+  const gamepad = setupGamepad(ports, {
+    audioEngine,
+    onFirstConnect: () => fullscreenPrompt.promptOnce(),
+  })
 
-  return { runtime, ports, audioEngine, multiplayer, qrScanner, gamepad }
+  return { runtime, ports, audioEngine, multiplayer, qrScanner, gamepad, fullscreenPrompt }
 }
