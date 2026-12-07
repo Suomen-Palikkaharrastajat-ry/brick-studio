@@ -712,8 +712,7 @@ export function initBricksRuntime(options) {
   let activeWorkerMode = 'off'
   let geometryWorker = null
   let geometryWorkerObjectUrl = null
-  let pendingFlattenKey = null
-  let pendingFlattenPayload = null
+  const pendingFlattens = []
   let lastViewportWidth = null
   let lastViewportHeight = null
 
@@ -839,12 +838,10 @@ export function initBricksRuntime(options) {
     handleGeometryResult(cacheKey, resultText)
   }
 
-  function fallbackWorkerToOff(reason, error, rerunPayload, rerunCacheKey) {
+  function fallbackWorkerToOff(reason, error, queuedEntries = []) {
     terminateGeometryWorker()
     const previousMode = activeWorkerMode
     activeWorkerMode = 'off'
-    pendingFlattenKey = null
-    pendingFlattenPayload = null
 
     sendRuntimeWarning(
       'geometry-worker-fallback',
@@ -856,25 +853,25 @@ export function initBricksRuntime(options) {
       },
     )
 
-    if (typeof rerunPayload === 'string') {
-      runGeometryFlattenOnMainThread(rerunPayload, rerunCacheKey)
+    for (const entry of queuedEntries) {
+      if (typeof entry?.payload === 'string') {
+        runGeometryFlattenOnMainThread(entry.payload, entry.key)
+      }
     }
   }
 
   function attachGeometryWorkerListeners(worker) {
     addEventListener(worker, 'message', (event) => {
-      const cacheKey = pendingFlattenKey
-      pendingFlattenKey = null
-      pendingFlattenPayload = null
-      handleGeometryResult(cacheKey, String(event.data ?? ''))
+      const entry = pendingFlattens.shift()
+      handleGeometryResult(entry?.key ?? null, String(event.data ?? ''))
     })
 
     addEventListener(worker, 'error', (event) => {
+      const drained = pendingFlattens.splice(0, pendingFlattens.length)
       fallbackWorkerToOff(
         'worker runtime error',
         event?.error ?? event?.message ?? event,
-        pendingFlattenPayload,
-        pendingFlattenKey,
+        drained,
       )
     })
   }
@@ -957,13 +954,13 @@ export function initBricksRuntime(options) {
       return
     }
 
-    pendingFlattenKey = payloadText
-    pendingFlattenPayload = payloadText
+    pendingFlattens.push({ key: payloadText, payload: payloadText })
 
     try {
       geometryWorker.postMessage(payloadText)
     } catch (error) {
-      fallbackWorkerToOff('postMessage failed', error, payloadText, payloadText)
+      const drained = pendingFlattens.splice(0, pendingFlattens.length)
+      fallbackWorkerToOff('postMessage failed', error, drained)
     }
   })
 

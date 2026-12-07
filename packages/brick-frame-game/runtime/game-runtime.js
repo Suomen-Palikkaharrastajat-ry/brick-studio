@@ -1,4 +1,5 @@
 import { decodeHash, isBinaryHash } from '../../brick-frame-viewport/runtime/url-hash-codec.js'
+import { setupFullscreen } from './fullscreen.js'
 import { getScreenPitchDegrees, getScreenTiltDegrees } from './tilt-steer.js'
 
 export { getScreenPitchDegrees, getScreenTiltDegrees }
@@ -103,6 +104,9 @@ export function setupGameRuntime(ports, options = {}) {
       } catch {}
     })
   }
+
+  // 1b. Fullscreen toggle & change events
+  setupFullscreen(ports)
 
   // 2. Storage & Language
   ports?.storeLanguage?.subscribe((lang) => {

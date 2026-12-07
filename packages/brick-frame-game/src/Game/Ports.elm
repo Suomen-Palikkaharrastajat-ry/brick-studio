@@ -7,6 +7,7 @@ port module Game.Ports exposing
     , decodeBinaryHash
     , fileContentReceived
     , fileLoadError
+    , fullscreenChanged
     , gamepadState
     , geometryFlattenFailed
     , geometryFlattened
@@ -33,6 +34,7 @@ port module Game.Ports exposing
     , tiltOrientationReceived
     , tiltStatus
     , tiltSteer
+    , toggleFullscreen
     , viewportResized
     )
 
@@ -256,3 +258,13 @@ whenever a connected controller's sticks, triggers or buttons change (and
 once as disconnected when it leaves).
 -}
 port gamepadState : (Gamepad.State -> msg) -> Sub msg
+
+
+{-| Request the browser to toggle fullscreen mode (standard or WebKit/Safari).
+-}
+port toggleFullscreen : () -> Cmd msg
+
+
+{-| Notify Elm when the browser enters or leaves fullscreen mode.
+-}
+port fullscreenChanged : (Bool -> msg) -> Sub msg
