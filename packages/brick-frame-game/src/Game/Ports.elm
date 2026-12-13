@@ -20,6 +20,9 @@ port module Game.Ports exposing
     , openQrScanner
     , qrCodeScanned
     , qrScannerError
+    , qualityLoaded
+    , qualityStepDown
+    , qualityTierChanged
     , requestFileUpload
     , requestGeometryFlatten
     , requestTiltPermission
@@ -268,3 +271,21 @@ port toggleFullscreen : () -> Cmd msg
 {-| Notify Elm when the browser enters or leaves fullscreen mode.
 -}
 port fullscreenChanged : (Bool -> msg) -> Sub msg
+
+
+{-| Initial adaptive quality tier (`"high"`, `"balanced"`, `"low"`) detected
+at boot by `quality-monitor.js`.
+-}
+port qualityLoaded : (String -> msg) -> Sub msg
+
+
+{-| Proactive quality step-down trigger (`"memory"` or `"meshes"`) sent by
+`quality-monitor.js` when runtime pressure is detected.
+-}
+port qualityStepDown : (String -> msg) -> Sub msg
+
+
+{-| Persist the active quality tier (`"high"`, `"balanced"`, `"low"`) in JS
+(`quality-monitor.js`) and update low-memory hooks.
+-}
+port qualityTierChanged : (String -> msg) -> Cmd msg
