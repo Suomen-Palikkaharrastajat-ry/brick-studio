@@ -7,9 +7,11 @@ import {
   neutralState,
   readStandardGamepad,
   readTrigger,
+  scrollCursorIntoView,
   selectGamepads,
   setupGamepad,
   stateChanged,
+  watchGamepadCursor,
 } from './gamepad.js'
 
 function makeStandardPad({
@@ -246,4 +248,110 @@ test('setupGamepad handles Safari delayed activation, onFirstConnect, audio unlo
   assert.equal(env.sent[4].connected, false)
 
   gp.stop()
+})
+
+function makeBox({ top, left = 0, width = 100, height }) {
+  return { top, left, width, height, bottom: top + height, right: left + width }
+}
+
+function makeScroller({ top, height, scrollHeight, overflowY = 'auto', parent = null }) {
+  const node = {
+    parentElement: parent,
+    clientTop: 0,
+    clientLeft: 0,
+    clientHeight: height,
+    clientWidth: 300,
+    scrollHeight,
+    scrollWidth: 300,
+    scrollTop: 0,
+    scrollLeft: 0,
+    style: { overflowY, overflowX: 'hidden' },
+    getBoundingClientRect: () => makeBox({ top, height, width: 300 }),
+  }
+  return node
+}
+
+function makeCard(parent, contentTop, height = 60) {
+  return {
+    parentElement: parent,
+    ownerDocument: { body: null, documentElement: null },
+    getBoundingClientRect: () => makeBox({ top: contentTop - parent.scrollTop, height }),
+  }
+}
+
+const fakeWin = { getComputedStyle: (node) => node.style }
+
+test('scrollCursorIntoView scrolls the drawer down just enough to show a card below it', () => {
+  const drawer = makeScroller({ top: 400, height: 200, scrollHeight: 1200 })
+  const card = makeCard(drawer, 700)
+  scrollCursorIntoView(card, fakeWin, 10)
+  // card bottom 760 must sit at drawer bottom 600 - margin 10 -> scroll 170
+  assert.equal(drawer.scrollTop, 170)
+})
+
+test('scrollCursorIntoView scrolls up to a card above and leaves a visible card alone', () => {
+  const drawer = makeScroller({ top: 400, height: 200, scrollHeight: 1200 })
+  drawer.scrollTop = 300
+  const above = makeCard(drawer, 450)
+  scrollCursorIntoView(above, fakeWin, 10)
+  assert.equal(drawer.scrollTop, 40)
+
+  const visible = makeCard(drawer, 520)
+  scrollCursorIntoView(visible, fakeWin, 10)
+  assert.equal(drawer.scrollTop, 40)
+})
+
+test('scrollCursorIntoView ignores ancestors that cannot scroll', () => {
+  const panel = makeScroller({ top: 400, height: 200, scrollHeight: 1200, overflowY: 'visible' })
+  const card = makeCard(panel, 700)
+  scrollCursorIntoView(card, fakeWin, 10)
+  assert.equal(panel.scrollTop, 0)
+})
+
+test('watchGamepadCursor scrolls only when the cursor moves to another element and stops cleanly', () => {
+  const drawer = makeScroller({ top: 400, height: 200, scrollHeight: 1200 })
+  let current = null
+  let observerCallback = null
+  let disconnected = false
+  const frames = []
+  const win = {
+    getComputedStyle: (node) => node.style,
+    requestAnimationFrame: (cb) => frames.push(cb),
+    MutationObserver: class {
+      constructor(cb) {
+        observerCallback = cb
+      }
+      observe() {}
+      disconnect() {
+        disconnected = true
+      }
+    },
+  }
+  const doc = { body: {}, querySelector: () => current }
+
+  const watcher = watchGamepadCursor({ win, doc })
+  assert.equal(drawer.scrollTop, 0)
+
+  current = makeCard(drawer, 700)
+  observerCallback()
+  observerCallback()
+  assert.equal(frames.length, 1, 'mutations within a frame are coalesced')
+  frames.shift()()
+  assert.equal(drawer.scrollTop, 172, 'default 12 px margin')
+
+  // The user scrolls the drawer back by touch; re-renders keep the same
+  // cursor element, so the watcher must not fight them.
+  drawer.scrollTop = 0
+  observerCallback()
+  frames.shift()()
+  assert.equal(drawer.scrollTop, 0)
+
+  watcher.stop()
+  assert.equal(disconnected, true)
+})
+
+test('watchGamepadCursor is a no-op without MutationObserver', () => {
+  const watcher = watchGamepadCursor({ win: {}, doc: { body: {}, querySelector: () => null } })
+  watcher.check()
+  watcher.stop()
 })

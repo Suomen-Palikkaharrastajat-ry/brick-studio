@@ -1,4 +1,5 @@
-// Shared Gamepad API runtime for Brick Frame games (brick-racer, brick-sails).
+// Shared Gamepad API runtime for Brick Frame games and builders (brick-play,
+// brick-racer, brick-sails).
 //
 // Targets W3C standard-mapped controllers, especially Xbox Wireless Controllers
 // on macOS Safari:
@@ -217,8 +218,113 @@ export function hasNewButtonPress(prev, next) {
   return false
 }
 
+/** Attribute the builders put on the card under the controller cursor
+ * (`Game.BuilderPad.cursorAttribute`). */
+export const CURSOR_ATTRIBUTE = 'data-gamepad-cursor'
+export const CURSOR_MARGIN = 12
+
+const SCROLLABLE_OVERFLOW = /(auto|scroll|overlay)/
+
+/**
+ * Scroll every scrollable ancestor of `el` (innermost first) just enough to
+ * show it with `margin` px to spare, like `scrollIntoView({ block: 'nearest',
+ * inline: 'nearest' })` but without ever scrolling the page itself, so a
+ * drawer card never drags the 3D canvas along.
+ */
+export function scrollCursorIntoView(el, win, margin = CURSOR_MARGIN) {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return
+  const doc = el.ownerDocument
+  let node = el.parentElement
+  while (node && node !== doc?.body && node !== doc?.documentElement) {
+    const style = win?.getComputedStyle?.(node)
+    const canY =
+      Boolean(style && SCROLLABLE_OVERFLOW.test(style.overflowY)) && node.scrollHeight > node.clientHeight
+    const canX =
+      Boolean(style && SCROLLABLE_OVERFLOW.test(style.overflowX)) && node.scrollWidth > node.clientWidth
+    if (canY || canX) {
+      const box = node.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
+      if (canY) {
+        const top = box.top + (node.clientTop || 0)
+        const bottom = top + node.clientHeight
+        if (rect.top < top + margin) {
+          node.scrollTop += rect.top - top - margin
+        } else if (rect.bottom > bottom - margin) {
+          node.scrollTop += Math.min(rect.bottom - bottom + margin, rect.top - top - margin)
+        }
+      }
+      if (canX) {
+        const left = box.left + (node.clientLeft || 0)
+        const right = left + node.clientWidth
+        if (rect.left < left + margin) {
+          node.scrollLeft += rect.left - left - margin
+        } else if (rect.right > right - margin) {
+          node.scrollLeft += Math.min(rect.right - right + margin, rect.left - left - margin)
+        }
+      }
+    }
+    node = node.parentElement
+  }
+}
+
+/**
+ * Watch the DOM for the controller cursor (`[data-gamepad-cursor]`) and scroll
+ * it into view whenever it lands on another card, so moving through a long
+ * part catalog or build list never leaves the highlight off-screen.
+ */
+export function watchGamepadCursor(options = {}) {
+  const win = options.win ?? (typeof window !== 'undefined' ? window : undefined)
+  const doc = options.doc ?? (typeof document !== 'undefined' ? document : undefined)
+  const Observer = win?.MutationObserver
+  const root = doc?.body
+  if (typeof Observer !== 'function' || !root || typeof doc.querySelector !== 'function') {
+    return { stop() {}, check() {} }
+  }
+  const schedule =
+    typeof win.requestAnimationFrame === 'function' ? (cb) => win.requestAnimationFrame(cb) : (cb) => setTimeout(cb, 0)
+  let last = null
+  let scheduled = false
+  let stopped = false
+
+  function check() {
+    scheduled = false
+    if (stopped) return
+    const el = doc.querySelector(`[${CURSOR_ATTRIBUTE}]`)
+    if (el && el !== last) {
+      try {
+        scrollCursorIntoView(el, win)
+      } catch {}
+    }
+    last = el
+  }
+
+  const observer = new Observer(() => {
+    if (!scheduled) {
+      scheduled = true
+      schedule(check)
+    }
+  })
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: [CURSOR_ATTRIBUTE],
+  })
+  check()
+
+  return {
+    check,
+    stop() {
+      stopped = true
+      observer.disconnect()
+    },
+  }
+}
+
 /**
  * Start gamepad polling and lifecycle listeners wired to `ports.gamepadState`.
+ * Once a controller connects it also starts `watchGamepadCursor` (disable with
+ * `keepCursorVisible: false`).
  */
 export function setupGamepad(ports, options = {}) {
   const win = options.win ?? (typeof window !== 'undefined' ? window : undefined)
@@ -239,7 +345,9 @@ export function setupGamepad(ports, options = {}) {
     return { stop() {}, poll() {} }
   }
 
+  const keepCursorVisible = options.keepCursorVisible ?? true
   const lastSent = new Array(maxSlots).fill(null)
+  let cursorWatcher = null
   let stopped = false
   let firstConnectFired = false
   let rafId = null
@@ -311,6 +419,9 @@ export function setupGamepad(ports, options = {}) {
 
     if (selected.length > 0 && !firstConnectFired) {
       firstConnectFired = true
+      if (keepCursorVisible && !cursorWatcher) {
+        cursorWatcher = watchGamepadCursor({ win, doc })
+      }
       try {
         onFirstConnect?.(selected)
       } catch {}
@@ -372,6 +483,8 @@ export function setupGamepad(ports, options = {}) {
     stopped = true
     cancelRaf()
     stopIdle()
+    cursorWatcher?.stop()
+    cursorWatcher = null
     win?.removeEventListener?.('gamepadconnected', onConnect)
     win?.removeEventListener?.('gamepaddisconnected', onDisconnect)
     win?.removeEventListener?.('blur', onBlur)
