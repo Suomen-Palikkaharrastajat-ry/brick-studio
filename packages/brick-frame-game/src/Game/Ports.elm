@@ -288,4 +288,4 @@ port qualityStepDown : (String -> msg) -> Sub msg
 {-| Persist the active quality tier (`"high"`, `"balanced"`, `"low"`) in JS
 (`quality-monitor.js`) and update low-memory hooks.
 -}
-port qualityTierChanged : (String -> msg) -> Cmd msg
+port qualityTierChanged : String -> Cmd msg
