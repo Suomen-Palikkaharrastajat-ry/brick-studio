@@ -1,5 +1,8 @@
 module Game.QualityTest exposing (suite)
 
+{-| Unit tests for `Game.Quality` tier parsing, stepping, and frame monitoring.
+-}
+
 import Expect
 import Game.Quality as Quality exposing (QualityTier(..))
 import Test exposing (Test, describe, test)
