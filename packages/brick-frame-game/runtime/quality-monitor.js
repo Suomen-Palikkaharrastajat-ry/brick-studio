@@ -98,6 +98,8 @@ export function initQualityMonitor(
   setTimeout(() => ports?.qualityLoaded?.send(initialTier), 0)
 
   let lastReasonSent = null
+  let lastSentAt = 0
+  const stepDownCooldownMs = 10000
   ports?.qualityTierChanged?.subscribe((rawTier) => {
     try {
       const tier = VALID_TIERS.has(rawTier) ? rawTier : 'balanced'
@@ -117,8 +119,14 @@ export function initQualityMonitor(
   const checkNow = () => {
     if (doc?.visibilityState === 'hidden') return null
     const reason = samplePressure({ perf, bufferCache, isCoarse })
-    if (reason && reason !== lastReasonSent) {
+    if (!reason) {
+      lastReasonSent = null
+      return null
+    }
+    const now = Date.now()
+    if (reason !== lastReasonSent || now - lastSentAt >= stepDownCooldownMs) {
       lastReasonSent = reason
+      lastSentAt = now
       ports?.qualityStepDown?.send(reason)
     }
     return reason
