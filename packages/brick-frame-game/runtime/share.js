@@ -361,17 +361,25 @@ export class Broadcaster {
     })
   }
 
-  startHeartbeat() {
-    if (!this.heartbeatMs || this.heartbeatTimer) return
-    this.heartbeatTimer = this.timers.setInterval(() => {
-      if (this.ws?.readyState === 1) {
-        try {
-          this.ws.send('ping')
-        } catch {
-          // ignore send error
-        }
+  sendHeartbeat() {
+    if (this.ws?.readyState === 1) {
+      try {
+        this.ws.send('ping')
+      } catch {
+        // ignore send error
       }
-    }, this.heartbeatMs)
+    }
+  }
+
+  /**
+   * Keep-alive: one `ping` as soon as the socket is open (so the worker can
+   * tell this socket is live from the start), then every `heartbeatMs`.
+   */
+  startHeartbeat() {
+    if (!this.heartbeatMs) return
+    this.sendHeartbeat()
+    if (this.heartbeatTimer) return
+    this.heartbeatTimer = this.timers.setInterval(() => this.sendHeartbeat(), this.heartbeatMs)
   }
 
   /** `reconnect: true`: the signalling dropped after it was open; try again. */
@@ -409,6 +417,7 @@ export class Broadcaster {
       if (this.stopped || this.ws !== ws) return
       this.reconnecting = false
       this.reconnectAttempt = 0
+      this.startHeartbeat()
       this.onStatus('live')
     })
     this.attachSignal(ws)

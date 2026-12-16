@@ -32,7 +32,14 @@ With `resilient: true`:
 - the host pings its guests every 2 s; a guest that hears nothing for 6 s,
   sees its channel or the room close, or is told the host is leaving, shows
   "host lost" with a deadline;
-- the host's own signalling reconnects on its own ("Reconnecting…").
+- the host's own signalling reconnects on its own ("Reconnecting…");
+- **host migration**: when the host does not come back within the grace,
+  the first connected player (by seat) takes the room over, keeping its own
+  seat (sails factions stay put), the course, capacity, status and the other
+  seats; the others follow it. Leave on the host hands the room to the first
+  connected player at once instead of closing it (the room is closed only
+  when the host is alone). A host whose signalling failed for 10 s while
+  another took over rejoins as a player in its old seat.
 
 The share.js options it uses (`Broadcaster` `reconnect`, `closeOnUnload:
 false`, `takeover`, `stop({ notifyRoom: false })`; `Viewer`
@@ -135,4 +142,14 @@ Read the role from every room state; do not keep it from the room's start.
 | `RECONNECT_GRACE_MS` | 60000 | a dropped player's seat is kept |
 | `HOST_RESUME_WINDOW_MS` | 10000 | a reloaded host tries to re-open its room |
 | `GRACE_LEAVE_MS` / `GRACE_UNEXPLAINED_MS` / `GRACE_RELOAD_MS` | 3000 / 15000 / 20000 | guests wait for the host |
+| `CANDIDATE_STAGGER_MS` | 3000 | gap between takeover candidates |
+| `SUCCESSOR_RETRY_MS` / `SUCCESSOR_WINDOW_MS` | 500 / 5000 | a named successor retries a refused takeover |
+| `DEMOTE_AFTER_MS` | 10000 | a host with failed signalling and no guests becomes a guest |
 | `SESSION_MAX_AGE_MS` | 120000 | a saved room is resumed |
+
+## 6. Signalling worker
+
+The client works with the current `broadcast-signaling` worker. A newer one
+(notes/signaling, `takeover=1` + WebSocket auto-response `ping`/`pong`) also
+lets a takeover replace a host socket that stopped answering for 25 s
+(half-open), which the old worker keeps refusing with 409 until it times out.

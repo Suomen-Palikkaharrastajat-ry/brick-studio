@@ -269,6 +269,7 @@ test('reconnect: true keeps the DataChannels through a signalling drop', async (
   assert.equal(net.sockets.length, 3)
   const ws3 = net.sockets[2]
   ws3.open()
+  assert.deepEqual(ws3.sent, ['ping'], 'a keep-alive at once on the new socket')
   assert.equal(log.status.at(-1), 'live')
   assert.equal(b.reconnecting, false)
   // The worker re-announces the viewer: its open channel is kept, not re-offered.

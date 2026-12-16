@@ -68,6 +68,16 @@
  *     room as its host for up to `HOST_RESUME_WINDOW_MS`, and otherwise joins
  *     as a player with the old seat. A reloading host tells the guests
  *     (`host_leaving`, reason `reload`) so they wait for it.
+ *   - Host migration: a guest that lost its host waits `GRACE_*_MS` (by the
+ *     reason), then the connected players of the last room state try to take
+ *     the room over in seat order, `CANDIDATE_STAGGER_MS` apart; the worker
+ *     lets only one broadcaster in, and the others rejoin it. The new host
+ *     keeps its seat, the course, capacity and status (a countdown restarts),
+ *     and the other seats until their players rejoin. A host that leaves on
+ *     purpose names a successor (`host_leaving`, reason `leave`), who takes
+ *     over at once; the room is closed only when nobody else is in it. A host
+ *     whose signalling has failed for `DEMOTE_AFTER_MS` with no guest left
+ *     becomes a guest (it takes the room back if nobody hosts it).
  *   - Elm hears of all this through the `multiplayerConnectionChanged` port
  *     (see `connectionMessage` and `Game.Multiplayer.decodeConnection`).
  *     `multiplayerRoomStateChanged` is unchanged, except that a page's `role`
@@ -122,6 +132,9 @@ export const MP_TIMING = Object.freeze({
   /** How often the connection is checked. */
   MONITOR_MS: 500,
 })
+
+/** How long a leaving host keeps its channels for its `host_leaving` to go out. */
+const LEAVE_FLUSH_MS = 300
 
 const PLAYER_ID_KEY = 'brick-mp.playerId'
 const NAME_KEY = 'brick-mp.name'
@@ -346,6 +359,11 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   let noticeName = ''
   let noticeUntil = 0
   let pendingRejoinNotice = false
+  let hostDisconnectedAt = 0 // host: when its signalling dropped (0: up)
+  let lastRoomSnapshot = null // guest: the latest room_state, for a takeover
+  let successorId = '' // guest: the player the leaving host named
+  let takeoverTimer = null
+  let orphanTimer = null
   let lastConnectionKey = ''
   let identitySettled = true
   const identityQueue = []
@@ -818,6 +836,10 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     monitorTimer = null
     if (resumeTimer) timers.clearTimeout(resumeTimer)
     resumeTimer = null
+    if (takeoverTimer) timers.clearTimeout(takeoverTimer)
+    takeoverTimer = null
+    if (orphanTimer) timers.clearTimeout(orphanTimer)
+    orphanTimer = null
   }
 
   function monitor() {
@@ -831,16 +853,159 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       emitConnection()
     }
     if (t - lastSave >= MP_TIMING.SESSION_SAVE_MS) saveSession()
+    // A host whose signalling has been failing for a while with no guest
+    // left on its channels was most likely replaced: become a guest of the
+    // room (never closing it). If nobody hosts after all, it takes the room
+    // back (see becomeGuest).
+    if (
+      role === 'host' && broadcaster && hostDisconnectedAt &&
+      t - hostDisconnectedAt > MP_TIMING.DEMOTE_AFTER_MS &&
+      (broadcaster.openChannelCount?.() ?? 0) === 0
+    ) {
+      log('host superseded: joining as a player')
+      becomeGuest()
+    }
   }
 
   /** Guest: the host went quiet, closed its channel or the room, or said it is leaving. */
-  function hostLost(reason) {
+  function hostLost(reason, successor = '') {
     if (!resilient || role !== 'player') return
     if (connState !== 'connected') return
     lostReason = reason
     lostAt = now()
+    successorId = validPlayerId(successor) ? successor : ''
     log('host lost', reason)
     setConn('host_lost', lostAt + graceFor(reason))
+    scheduleElection()
+  }
+
+  // ── Resilient: host migration ─────────────────────────────────────────────
+
+  /**
+   * Who takes a lost host's room over, in order: the successor the host
+   * named, then the connected players of the last room state by seat. Every
+   * guest computes the same list from the same room state.
+   */
+  function electionOrder(snap, successor) {
+    if (!snap || !Array.isArray(snap.players)) return []
+    const host = Number.isInteger(snap.hostSlot) ? snap.hostSlot : 1
+    const ids = snap.players
+      .filter((p) => p && p.slot !== host && p.connected !== false && validPlayerId(p.playerId) && !p.playerId.startsWith('v:'))
+      .sort((a, b) => a.slot - b.slot)
+      .map((p) => p.playerId)
+    if (successor && ids.includes(successor)) return [successor, ...ids.filter((id) => id !== successor)]
+    return ids
+  }
+
+  /** The n-th in line tries at the end of the grace plus n staggers; a named successor at once. */
+  function scheduleElection() {
+    if (takeoverTimer) timers.clearTimeout(takeoverTimer)
+    takeoverTimer = null
+    const snap = lastRoomSnapshot
+    const order = electionOrder(snap, successorId)
+    const rank = order.indexOf(myPlayerId)
+    if (rank < 0) return
+    const named = successorId && rank === 0
+    const at = named ? lostAt : lostAt + graceFor(lostReason) + rank * MP_TIMING.CANDIDATE_STAGGER_MS
+    takeoverTimer = timers.setTimeout(() => {
+      takeoverTimer = null
+      // An offer or room state came meanwhile: the host is back, or another took over.
+      if (role !== 'player' || connState !== 'host_lost') return
+      promoteToHost(snap, { retryUntil: named ? lostAt + MP_TIMING.SUCCESSOR_WINDOW_MS : 0 })
+    }, Math.max(0, at - now()))
+  }
+
+  /** The room as this host holds it, for a host that becomes a guest. */
+  function hostSnapshot() {
+    return roomStateMessage()
+  }
+
+  /**
+   * Take the room over from `snap` (the last room state): keep this page's
+   * seat, the course, capacity and status (a countdown restarts from 3), the
+   * other players' seats until they rejoin, and the vehicles already loaded.
+   */
+  function promoteToHost(snap, { retryUntil = 0, keepDeadline = true } = {}) {
+    if (!snap || !roomId) return
+    const slot = snap.players?.find((p) => p && p.playerId === myPlayerId)?.slot || mySlot
+    if (!slot) return
+    const deadline = keepDeadline ? connDeadline : null
+    if (viewer) {
+      const v = viewer
+      viewer = null
+      try { v.stop() } catch {}
+    }
+    session++
+    const mySession = session
+    log('taking over', roomId, 'in slot', slot)
+    const mine = snap.players.find((p) => p && p.slot === slot) || {}
+    role = 'host'
+    mySlot = slot
+    roomCourseId = typeof snap.courseId === 'string' ? snap.courseId : roomCourseId
+    roomCapacity = clampCapacity(snap.maxPlayers ?? roomCapacity)
+    hostSlot = slot
+    hostPlayerId = myPlayerId
+    players.clear()
+    viewerSlotMap.clear()
+    playerSlots.clear()
+    eventLogs.clear()
+    for (const id of purgeTimers.values()) timers.clearTimeout(id)
+    purgeTimers.clear()
+    exchange.forgetPeer(HOST_PEER)
+    joinSent = false
+    lastTelemetryKey = ''
+    players.set(slot, {
+      slot,
+      id: myPlayerId,
+      playerId: myPlayerId,
+      name: myName,
+      vehicleId: myVehicleId,
+      vehicleReady: Boolean(myVehicleId),
+      pos: mine.pos || [0, 0, 0],
+      rot: mine.rot || [0, 0, 0],
+      speed: Number(mine.speed) || 0,
+      progress: Number(mine.progress) || 0,
+      finished: Boolean(mine.finished),
+      finishTime: mine.finishTime ?? undefined,
+    })
+    playerSlots.set(myPlayerId, slot)
+    restoreRoom({ players: snap.players, status: snap.status || 'lobby', countdown: snap.countdown })
+    if (roomStatus === 'countdown') countdownSeconds = 3
+    setConn('migrating', deadline)
+    openBroadcaster(mySession, {
+      takeover: true,
+      onFail: (b) => {
+        try { b.stop({ notifyRoom: false }) } catch {}
+        if (broadcaster === b) broadcaster = null
+        if (retryUntil && now() < retryUntil) {
+          takeoverTimer = timers.setTimeout(() => {
+            takeoverTimer = null
+            if (session === mySession) promoteToHost(snap, { retryUntil, keepDeadline })
+          }, MP_TIMING.SUCCESSOR_RETRY_MS)
+          return
+        }
+        log('takeover refused: waiting as a player')
+        rejoinWaiting(snap, deadline)
+      },
+    })
+  }
+
+  /** A refused takeover: join the room again and wait for whoever won it. */
+  function rejoinWaiting(snap, deadline) {
+    const keep = { lostAt, lostReason, hostPlayerId: snap.hostPlayerId || hostPlayerId }
+    const slot = snap.players?.find((p) => p && p.playerId === myPlayerId)?.slot || 0
+    joinRoom(roomId, myName, myVehicleId ? exchange.get(myVehicleId) || '' : '', { lastSlot: slot, keepPayloads: true })
+    lastRoomSnapshot = snap
+    lostAt = keep.lostAt
+    lostReason = keep.lostReason
+    hostPlayerId = keep.hostPlayerId
+    setConn('host_lost', deadline)
+    // Nobody came after all (the winner dropped too): try again later.
+    const n = Math.max(1, electionOrder(snap, '').length)
+    takeoverTimer = timers.setTimeout(() => {
+      takeoverTimer = null
+      if (role === 'player' && connState === 'host_lost') promoteToHost(snap)
+    }, n * MP_TIMING.CANDIDATE_STAGGER_MS)
   }
 
   /** Guest: a message from a host; it is (back) in touch. */
@@ -928,7 +1093,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       startMonitor()
       setConn(resume ? 'reconnecting' : 'connecting')
     }
-    openBroadcaster(mySession, resume ? now() : 0)
+    openBroadcaster(mySession, { resumeStartedAt: resume ? now() : 0 })
   }
 
   /** Resumed or handed-over room: the other players wait for their rejoin. */
@@ -961,7 +1126,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     }
   }
 
-  function openBroadcaster(mySession, resumeStartedAt) {
+  function openBroadcaster(mySession, { resumeStartedAt = 0, takeover = false, onFail = null } = {}) {
     const b = new BroadcasterClass(signalingUrl, {
       roomId,
       onViewers: () => {},
@@ -981,8 +1146,13 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
             takeover: true,
             onStatus: (status) => {
               if (broadcaster !== b || session !== mySession) return
-              if (status === 'reconnecting') setConn('reconnecting')
-              else if (status === 'live') setConn('connected')
+              if (status === 'reconnecting') {
+                if (!hostDisconnectedAt) hostDisconnectedAt = now()
+                setConn('reconnecting')
+              } else if (status === 'live') {
+                hostDisconnectedAt = 0
+                setConn('connected')
+              }
             },
             ...transportTimers,
           }
@@ -995,7 +1165,13 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       // or Elm would hear of a room it is no longer in.
       if (session !== mySession) return
       if (resilient) {
+        hostDisconnectedAt = 0
         setConn('connected')
+        if (takeover) {
+          log('took over', roomId)
+          announce('became_host')
+          broadcastRoomState()
+        }
         if (!pingTimer) {
           pingTimer = timers.setInterval(() => {
             try {
@@ -1009,6 +1185,10 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       emitRoomState()
     }).catch((err) => {
       if (session !== mySession) return
+      if (onFail) {
+        onFail(b, err)
+        return
+      }
       if (resilient && resumeStartedAt) {
         // Most likely the old socket of this very host is still open, or
         // another player took the room over: try again, then join as a guest.
@@ -1022,7 +1202,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
           resumeTimer = timers.setTimeout(() => {
             resumeTimer = null
             if (session !== mySession) return
-            openBroadcaster(mySession, resumeStartedAt)
+            openBroadcaster(mySession, { resumeStartedAt })
             if (broadcaster) broadcaster.resumeAttempt = attempt + 1
           }, delay)
           return
@@ -1035,14 +1215,32 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     })
   }
 
-  /** A host that cannot hold its room any longer joins it as a player, keeping its seat. */
+  /**
+   * A host that cannot hold its room any longer joins it as a player,
+   * keeping its seat, without closing the room. If no host answers within
+   * `GRACE_UNEXPLAINED_MS` (it was alone, or its old socket still blocks the
+   * room), it takes the room back.
+   */
   function becomeGuest() {
     const rid = roomId
     const name = myName
     const slot = mySlot
     const vehicle = myVehicleId ? exchange.get(myVehicleId) || '' : ''
+    const snap = hostSnapshot()
+    if (broadcaster) {
+      const b = broadcaster
+      broadcaster = null
+      try { b.stop({ notifyRoom: false }) } catch {}
+    }
     joinRoom(rid, name, vehicle, { lastSlot: slot, keepPayloads: true })
     pendingRejoinNotice = true
+    const mySession = session
+    orphanTimer = timers.setTimeout(() => {
+      orphanTimer = null
+      if (session !== mySession || role !== 'player' || connState === 'connected') return
+      pendingRejoinNotice = false
+      promoteToHost(snap, { keepDeadline: false })
+    }, MP_TIMING.GRACE_UNEXPLAINED_MS)
   }
 
   function schedulePurge(slot, playerId) {
@@ -1306,7 +1504,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     if (!msg || typeof msg !== 'object') return
     if (resilient && role === 'player') {
       if (msg.type === 'host_leaving') {
-        hostLost(msg.reason === 'leave' || msg.reason === 'reload' ? msg.reason : 'unexplained')
+        hostLost(msg.reason === 'leave' || msg.reason === 'reload' ? msg.reason : 'unexplained', msg.successor)
         return
       }
       hostAlive()
@@ -1330,6 +1528,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       const nextHostSlot = Number.isInteger(msg.hostSlot) ? msg.hostSlot : 1
       const nextHostId = typeof msg.hostPlayerId === 'string' ? msg.hostPlayerId : ''
       const changed = hostPlayerId && nextHostId && nextHostId !== hostPlayerId
+      if (msg.type === 'room_state' && Array.isArray(msg.players)) lastRoomSnapshot = msg
       hostSlot = nextHostSlot
       hostPlayerId = nextHostId
       const hostName = Array.isArray(msg.players) ? msg.players.find((p) => p && p.slot === nextHostSlot)?.name || '' : ''
@@ -1570,6 +1769,9 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     connDeadline = null
     lostReason = ''
     hostSlot = 1
+    hostDisconnectedAt = 0
+    lastRoomSnapshot = null
+    successorId = ''
     joinSent = false
     lastTelemetryKey = ''
     lastTelemetry = null
@@ -1638,6 +1840,24 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   /** Leave on purpose: the room is not resumed after this. */
   function leaveRoom() {
     const rid = roomId || lastRoomId
+    if (resilient && role === 'host' && broadcaster) {
+      // Hand the room to the first connected player instead of closing it:
+      // the others keep their signalling and get the new host's offer.
+      const next = Array.from(players.values())
+        .filter((p) => p.slot !== mySlot && p.connected !== false && validPlayerId(p.playerId) && !p.playerId.startsWith('v:'))
+        .sort((a, b) => a.slot - b.slot)[0]
+      if (next) {
+        const b = broadcaster
+        broadcaster = null
+        try {
+          b.broadcast?.({ type: 'host_leaving', reason: 'leave', successor: next.playerId })
+        } catch {}
+        // Let the message leave before the channels close.
+        timers.setTimeout(() => {
+          try { b.stop({ notifyRoom: false }) } catch {}
+        }, LEAVE_FLUSH_MS)
+      }
+    }
     cleanup()
     if (resilient && rid) storageRemove(sessionKey(rid))
     emitRoomState()

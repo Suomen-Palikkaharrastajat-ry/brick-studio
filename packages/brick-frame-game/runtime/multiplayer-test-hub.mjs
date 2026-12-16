@@ -99,6 +99,9 @@ export function createRoomHub() {
     frozen: new Set(),
     starts: 0,
     refusals: 0,
+    closes: 0,
+    /** When set, broadcaster starts wait for it (to make two race). */
+    gate: null,
   }
 
   class FakeBroadcaster {
@@ -111,6 +114,7 @@ export function createRoomHub() {
     async start() {
       hub.starts++
       await null
+      if (hub.gate) await hub.gate
       if (this.stopped) throw new Error('Broadcast cancelled.')
       if (hub.broadcaster && hub.broadcaster !== this) {
         hub.refusals++
@@ -160,7 +164,10 @@ export function createRoomHub() {
       this.stopped = true
       if (hub.broadcaster === this) hub.broadcaster = null
       this.closeLinks()
-      if (notifyRoom) for (const v of Array.from(hub.viewers.values())) v.roomClosed()
+      if (notifyRoom) {
+        hub.closes++
+        for (const v of Array.from(hub.viewers.values())) v.roomClosed()
+      }
       this.opts.onStatus?.('ended')
     }
     /** The page is gone (reload, killed tab): no message, the links drop. */
@@ -305,4 +312,12 @@ export async function openRoom(env, clock, guests = 2, roomId = 'ROOMA') {
   }
   await clock.run(200)
   return { host, players }
+}
+
+/**
+ * The page is gone (closed, crashed, reloading): its links drop without a
+ * word and its runtime stops. Its sessionStorage stays for a reload.
+ */
+export function gone(page) {
+  page.mgr.cleanup({ notifyRoom: false })
 }

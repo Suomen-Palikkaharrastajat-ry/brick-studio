@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MP_TIMING } from './multiplayer.js'
-import { MemStorage, createClock, createRoomHub, makePage, openRoom, reloadPage } from './multiplayer-test-hub.mjs'
+import { MemStorage, createClock, createRoomHub, gone, makePage, openRoom, reloadPage } from './multiplayer-test-hub.mjs'
 
 const seat = (page, slot) => page.state().players.find((p) => p.slot === slot)
 
@@ -30,7 +30,7 @@ test('a guest that drops and comes back gets its seat and finish back', async ()
   assert.equal(seat(host, 2).finished, true)
 
   // A's tab reloads: its seat is kept, greyed.
-  env.hub.viewers.get('v1').crash()
+  gone(a)
   await clock.run(200)
   assert.equal(host.state().players.length, 3, 'the seat stays')
   assert.deepEqual(host.conn().seats.map((s) => [s.slot, s.connected]), [[1, true], [2, false], [3, true]])
@@ -54,8 +54,8 @@ test('a guest that drops and comes back gets its seat and finish back', async ()
 test('a dropped seat is freed after the reconnect grace', async () => {
   const env = createRoomHub()
   const clock = createClock()
-  const { host } = await openRoom(env, clock)
-  env.hub.viewers.get('v1').crash()
+  const { host, players } = await openRoom(env, clock)
+  gone(players[0])
   await clock.run(MP_TIMING.RECONNECT_GRACE_MS - 1000, 1000)
   assert.equal(host.state().players.length, 3)
   await clock.run(2000)
@@ -103,7 +103,7 @@ test('a reloading host resumes its room and the guests keep their seats', async 
 
   host.win.emit('pagehide', { persisted: false })
   await clock.run(10)
-  env.hub.broadcaster.crash()
+  gone(host)
   await clock.run(100)
   for (const g of [a, b]) {
     assert.equal(g.conn().state, 'host_lost')
