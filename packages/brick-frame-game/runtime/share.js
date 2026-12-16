@@ -40,18 +40,25 @@ export function randomRoomId(len = 7) {
   return id
 }
 
-export function roomWsUrl(signalingUrl, roomId, role) {
+export function roomWsUrl(signalingUrl, roomId, role, extraQuery = '') {
   const base = (signalingUrl || DEFAULT_SIGNALING_URL || '').replace(/\/+$/, '')
+  const query = `role=${role}${extraQuery ? `&${extraQuery}` : ''}`
   if (base) {
     const wsBase = base.replace(/^http/, 'ws')
-    return `${wsBase}/room/${roomId}?role=${role}`
+    return `${wsBase}/room/${roomId}?${query}`
   }
   if (typeof window !== 'undefined' && window.location) {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return `${proto}//${window.location.host}/room/${roomId}?role=${role}`
+    return `${proto}//${window.location.host}/room/${roomId}?${query}`
   }
-  return `ws://localhost:8787/room/${roomId}?role=${role}`
+  return `ws://localhost:8787/room/${roomId}?${query}`
 }
+
+/** Delays (ms) between a reconnecting broadcaster's signalling attempts. */
+export const BROADCASTER_RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000]
+
+/** How often a `reconnect: true` broadcaster sends its signalling keep-alive. */
+export const BROADCASTER_HEARTBEAT_MS = 10000
 
 export async function getIceConfig(signalingUrl = DEFAULT_SIGNALING_URL) {
   const base = (signalingUrl || DEFAULT_SIGNALING_URL || '').replace(/\/+$/, '')
@@ -221,6 +228,32 @@ function parseViewerArgs(arg1, arg2, arg3, arg4) {
   return opts
 }
 
+/**
+ * The host side of a room: one RTCPeerConnection and DataChannel per viewer.
+ *
+ * Options beyond the callbacks (all default to the original behaviour, which
+ * brick-city's `city-sync.js` relies on):
+ *
+ *   - `reconnect: true`: a signalling socket that drops after it was open is
+ *     reconnected with backoff (`BROADCASTER_RECONNECT_DELAYS`) instead of
+ *     ending the broadcast. DataChannels stay up meanwhile (they are
+ *     peer-to-peer), `onStatus('reconnecting')` and then `onStatus('live')`
+ *     are reported, and the room's `viewer_join` replay skips viewers whose
+ *     channel is still open. It also sends a `ping` text frame every
+ *     `heartbeatMs` (default `BROADCASTER_HEARTBEAT_MS`), which a signalling
+ *     worker with a WebSocket auto-response uses to tell a live socket from a
+ *     half-open one.
+ *   - `closeOnUnload: false`: do not tell the room it closed on
+ *     `beforeunload` (a reloading host means to come back).
+ *   - `takeover: true`: ask the signalling worker to replace a broadcaster
+ *     socket that stopped answering its keep-alive (`&takeover=1`; older
+ *     workers ignore it and answer 409 as before).
+ *   - `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`: timers,
+ *     for tests.
+ *
+ * `stop({ notifyRoom: false })` ends this page's side without sending the
+ * room its `close` (which makes the worker drop every viewer).
+ */
 export class Broadcaster {
   constructor(signalingUrlOrOptions = {}, maybeOptions = {}, maybeThird = undefined) {
     const opts = parseBroadcasterArgs(signalingUrlOrOptions, maybeOptions, maybeThird)
@@ -249,6 +282,30 @@ export class Broadcaster {
     this.rejectConnect = undefined
     this.connectTimeout = null
     this.nextChunkId = 1
+
+    this.reconnect = Boolean(opts.reconnect)
+    this.closeOnUnload = opts.closeOnUnload !== false
+    this.takeover = Boolean(opts.takeover)
+    this.heartbeatMs = opts.heartbeatMs ?? (this.reconnect ? BROADCASTER_HEARTBEAT_MS : 0)
+    this.reconnectDelays = opts.reconnectDelays || BROADCASTER_RECONNECT_DELAYS
+    this.timers = {
+      setTimeout: opts.setTimeout || ((fn, ms) => setTimeout(fn, ms)),
+      clearTimeout: opts.clearTimeout || ((id) => clearTimeout(id)),
+      setInterval: opts.setInterval || ((fn, ms) => setInterval(fn, ms)),
+      clearInterval: opts.clearInterval || ((id) => clearInterval(id)),
+    }
+    this.reconnectAttempt = 0
+    this.reconnectTimer = null
+    this.heartbeatTimer = null
+    /** True while a `reconnect: true` broadcaster has lost its signalling. */
+    this.reconnecting = false
+  }
+
+  /** How many viewers this broadcaster has an open DataChannel to. */
+  openChannelCount() {
+    let n = 0
+    for (const dc of this.dcs.values()) if (dc.readyState === 'open') n++
+    return n
   }
 
   watchUrl(baseUrl) {
@@ -272,7 +329,7 @@ export class Broadcaster {
     const [iceConfig] = await Promise.all([icePromise, connectPromise])
     this.iceConfig = iceConfig
     if (this.stopped) return
-    if (typeof window !== 'undefined' && window.addEventListener) {
+    if (this.closeOnUnload && typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('beforeunload', this.beforeUnload)
     }
   }
@@ -285,9 +342,83 @@ export class Broadcaster {
     }
   }
 
+  socketUrl() {
+    return roomWsUrl(this.signalingUrl, this.roomId, 'broadcaster', this.takeover ? 'takeover=1' : '')
+  }
+
+  /** Listen to a signalling socket's messages and keep-alive. */
+  attachSignal(ws) {
+    ws.addEventListener('message', async (e) => {
+      if (this.ws !== ws) return
+      try {
+        const msg = typeof e.data === 'string' ? JSON.parse(e.data) : e.data
+        if (msg && typeof msg === 'object') {
+          await this.onSignal(msg)
+        }
+      } catch {
+        // ignore malformed signal (and the keep-alive's `pong`)
+      }
+    })
+  }
+
+  startHeartbeat() {
+    if (!this.heartbeatMs || this.heartbeatTimer) return
+    this.heartbeatTimer = this.timers.setInterval(() => {
+      if (this.ws?.readyState === 1) {
+        try {
+          this.ws.send('ping')
+        } catch {
+          // ignore send error
+        }
+      }
+    }, this.heartbeatMs)
+  }
+
+  /** `reconnect: true`: the signalling dropped after it was open; try again. */
+  scheduleReconnect() {
+    if (this.stopped || this.reconnectTimer) return
+    if (!this.reconnecting) {
+      this.reconnecting = true
+      this.onStatus('reconnecting')
+    }
+    const delays = this.reconnectDelays
+    const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)]
+    this.reconnectAttempt++
+    this.reconnectTimer = this.timers.setTimeout(() => {
+      this.reconnectTimer = null
+      if (!this.stopped) this.reopen()
+    }, delay)
+  }
+
+  reopen() {
+    const WS = this.WebSocketClass || globalThis.WebSocket
+    let ws
+    try {
+      ws = new WS(this.socketUrl())
+    } catch {
+      this.scheduleReconnect()
+      return
+    }
+    this.ws = ws
+    const drop = () => {
+      if (this.stopped || this.ws !== ws) return
+      try { ws.close() } catch {}
+      this.scheduleReconnect()
+    }
+    ws.addEventListener('open', () => {
+      if (this.stopped || this.ws !== ws) return
+      this.reconnecting = false
+      this.reconnectAttempt = 0
+      this.onStatus('live')
+    })
+    this.attachSignal(ws)
+    ws.addEventListener('error', drop)
+    ws.addEventListener('close', drop)
+  }
+
   connect() {
     this.onStatus('connecting')
-    const url = roomWsUrl(this.signalingUrl, this.roomId, 'broadcaster')
+    const url = this.socketUrl()
     const WS = this.WebSocketClass || globalThis.WebSocket
     if (!WS) {
       const err = new Error('WebSocket is not available')
@@ -304,7 +435,7 @@ export class Broadcaster {
         if (settled) return
         settled = true
         if (this.connectTimeout) {
-          clearTimeout(this.connectTimeout)
+          this.timers.clearTimeout(this.connectTimeout)
           this.connectTimeout = null
         }
         this.rejectConnect = undefined
@@ -319,11 +450,17 @@ export class Broadcaster {
           try { ws.close() } catch {}
           return
         }
+        if (this.reconnect) {
+          // Keep the DataChannels: they do not need the signalling.
+          try { ws.close() } catch {}
+          this.scheduleReconnect()
+          return
+        }
         this.stop()
         this.onError('Connection to signaling service lost.')
       }
 
-      this.connectTimeout = setTimeout(() => {
+      this.connectTimeout = this.timers.setTimeout(() => {
         if (!this.opened) {
           finish(new Error('Signaling connection timed out.'))
           try { ws.close() } catch {}
@@ -340,19 +477,11 @@ export class Broadcaster {
         }
         this.opened = true
         this.onStatus('live')
+        this.startHeartbeat()
         finish()
       })
 
-      ws.addEventListener('message', async (e) => {
-        try {
-          const msg = typeof e.data === 'string' ? JSON.parse(e.data) : e.data
-          if (msg && typeof msg === 'object') {
-            await this.onSignal(msg)
-          }
-        } catch {
-          // ignore malformed signal
-        }
-      })
+      this.attachSignal(ws)
 
       ws.addEventListener('error', fail)
       ws.addEventListener('close', fail)
@@ -377,6 +506,16 @@ export class Broadcaster {
     if (!dc || dc.readyState !== 'open') return false
     this.sendSnapshot(dc, msg)
     return true
+  }
+
+  /**
+   * Send one message to every viewer with an open channel, like `sendTo`
+   * each. Unlike `push`, it is not replayed to viewers that connect later.
+   */
+  broadcast(msg) {
+    for (const dc of this.dcs.values()) {
+      this.sendSnapshot(dc, msg)
+    }
   }
 
   pushAnimation(playing) {
@@ -425,6 +564,9 @@ export class Broadcaster {
   async onSignal(msg) {
     switch (msg.type) {
       case 'viewer_join':
+        // A reconnecting broadcaster hears of every viewer again: keep the
+        // ones whose channel survived the signalling drop.
+        if (this.reconnect && this.dcs.get(msg.viewerId)?.readyState === 'open') break
         if (msg.viewerId) await this.addViewer(msg.viewerId)
         break
       case 'answer':
@@ -522,6 +664,9 @@ export class Broadcaster {
     })
 
     dc.addEventListener('close', () => {
+      // A re-offer to the same viewer replaced this channel: its late close
+      // must not drop the new one.
+      if (this.dcs.get(viewerId) !== dc) return
       this.handleViewerLeave(viewerId)
     })
 
@@ -550,7 +695,7 @@ export class Broadcaster {
 
     let failed = false
     const handleFailure = () => {
-      if (failed) return
+      if (failed || this.pcs.get(viewerId) !== pc) return
       failed = true
       this.onWarning('WebRTC connection to viewer failed (ICE failed).')
       this.handleViewerLeave(viewerId)
@@ -558,7 +703,7 @@ export class Broadcaster {
 
     pc.addEventListener('connectionstatechange', () => {
       if (pc.connectionState === 'failed') handleFailure()
-      else if (pc.connectionState === 'closed') this.handleViewerLeave(viewerId)
+      else if (pc.connectionState === 'closed' && this.pcs.get(viewerId) === pc) this.handleViewerLeave(viewerId)
     })
     pc.addEventListener('iceconnectionstatechange', () => {
       if (pc.iceConnectionState === 'failed') handleFailure()
@@ -607,19 +752,31 @@ export class Broadcaster {
     }
   }
 
-  stop() {
+  /**
+   * End the broadcast. `notifyRoom: false` leaves out the room's `close`, so
+   * the viewers stay connected to the signalling (for a new host to offer).
+   */
+  stop({ notifyRoom = true } = {}) {
     if (this.stopped) return
     this.stopped = true
     if (this.connectTimeout) {
-      clearTimeout(this.connectTimeout)
+      this.timers.clearTimeout(this.connectTimeout)
       this.connectTimeout = null
+    }
+    if (this.reconnectTimer) {
+      this.timers.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    if (this.heartbeatTimer) {
+      this.timers.clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
     }
     if (typeof window !== 'undefined' && window.removeEventListener) {
       window.removeEventListener('beforeunload', this.beforeUnload)
     }
     this.rejectConnect?.(new Error('Broadcast cancelled.'))
     this.rejectConnect = undefined
-    this.send({ type: 'close' })
+    if (notifyRoom) this.send({ type: 'close' })
     for (const id of Array.from(this.pcs.keys())) {
       this.dropViewer(id)
     }
@@ -633,6 +790,19 @@ export class Broadcaster {
   }
 }
 
+/**
+ * A player's side of a room: one connection to the broadcaster.
+ *
+ * Options beyond the callbacks (all default to the original behaviour):
+ *
+ *   - `reconnectOnClosed: true`: when the room says it `closed`, report
+ *     `onStatus('closed')` and keep reconnecting (with the usual backoff)
+ *     instead of `onStatus('ended')` and stopping, so a new broadcaster of the
+ *     same room can reach this viewer.
+ *   - `onChannelClose()`: the DataChannel to the broadcaster closed (the
+ *     viewer also reports `onStatus('reconnecting')` as before).
+ *   - `setTimeout`, `clearTimeout`: timers, for tests.
+ */
 export class Viewer {
   constructor(signalingUrlOrRoomId, maybeRoomIdOrOptions = {}, maybeOptions = {}, maybeFourth = undefined) {
     const opts = parseViewerArgs(signalingUrlOrRoomId, maybeRoomIdOrOptions, maybeOptions, maybeFourth)
@@ -643,8 +813,14 @@ export class Viewer {
     this.onStatus = opts.onStatus || (() => {})
     this.onError = opts.onError || (() => {})
     this.onChannelOpen = opts.onChannelOpen || (() => {})
+    this.onChannelClose = opts.onChannelClose || (() => {})
     this.WebSocketClass = opts.WebSocket || (typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined)
     this.RTCPeerConnectionClass = opts.RTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined)
+    this.reconnectOnClosed = Boolean(opts.reconnectOnClosed)
+    this.timers = {
+      setTimeout: opts.setTimeout || ((fn, ms) => setTimeout(fn, ms)),
+      clearTimeout: opts.clearTimeout || ((id) => clearTimeout(id)),
+    }
 
     this.ws = undefined
     this.pc = undefined
@@ -690,7 +866,11 @@ export class Viewer {
       }
     })
 
-    ws.addEventListener('close', () => this.onWsClose())
+    ws.addEventListener('close', () => {
+      // A replaced socket's late close must not start a second connection.
+      if (this.ws !== ws) return
+      this.onWsClose()
+    })
     ws.addEventListener('error', () => {
       // ws close handles reconnect
     })
@@ -700,7 +880,8 @@ export class Viewer {
     if (this.stopped) return
     const delay = Math.min(16000, 2000 * 2 ** this.backoff)
     this.backoff++
-    this.reconnectTimer = setTimeout(() => {
+    this.reconnectTimer = this.timers.setTimeout(() => {
+      this.reconnectTimer = null
       if (!this.stopped) this.connect()
     }, delay)
   }
@@ -715,6 +896,12 @@ export class Viewer {
         if (msg.candidate) await this.addCandidate(msg.candidate)
         break
       case 'closed':
+        if (this.reconnectOnClosed) {
+          // The broadcaster ended the room; another may open it again. The
+          // worker closes this socket next, and `onWsClose` reconnects.
+          this.onStatus('closed')
+          break
+        }
         this.onStatus('ended')
         this.teardown()
         break
@@ -800,8 +987,16 @@ export class Viewer {
       })
 
       dc.addEventListener('close', () => {
-        if (this.dc === dc) this.dc = undefined
+        const current = this.dc === dc
+        if (current) this.dc = undefined
         if (!this.stopped) this.onStatus('reconnecting')
+        if (current && !this.stopped) {
+          try {
+            this.onChannelClose()
+          } catch {
+            // ignore callback error
+          }
+        }
       })
     })
 
@@ -973,7 +1168,7 @@ export class Viewer {
   teardown() {
     this.stopped = true
     if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
+      this.timers.clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
     this.pendingCandidates = []
