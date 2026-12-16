@@ -232,11 +232,15 @@ export function setupGameRuntime(ports, options = {}) {
       const roomMatch = hashStr.match(/[#&](?:room|join)=([A-Za-z0-9]{4,12})/i)
       if (roomMatch && roomMatch[1]) {
         setTimeout(() => {
-          multiplayer.joinRoom(
-            roomMatch[1].toUpperCase(),
-            playerPrefix + Math.floor(Math.random() * 900 + 100),
-            ''
-          )
+          const code = roomMatch[1].toUpperCase()
+          const name = playerPrefix + Math.floor(Math.random() * 900 + 100)
+          if (multiplayer.resilient && multiplayer.resumeOrJoin) {
+            // A reload of a room page: resume it (as its host, if this tab
+            // hosted it), under the name this tab played with.
+            multiplayer.resumeOrJoin(code, multiplayer.savedName?.() || name, '')
+          } else {
+            multiplayer.joinRoom(code, name, '')
+          }
         }, 100)
       }
     } catch {}

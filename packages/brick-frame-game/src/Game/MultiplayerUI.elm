@@ -1,19 +1,26 @@
 module Game.MultiplayerUI exposing
     ( CommentatorHeaderConfig
+    , ConnectionBannerConfig
+    , ConnectionLabels
     , CountdownConfig
     , SlotBadgeConfig
+    , englishConnectionLabels
+    , finnishConnectionLabels
     , viewCommentatorHeader
+    , viewConnectionBanner
     , viewCountdownOverlay
     , viewPlayerBadge
     , viewRoster
+    , viewRosterWithConnection
     , viewWaitingSlotCard
     )
 
 {-| Universal UI components for 2-4 player WebRTC multiplayer sessions:
-Host Commentator top bar, player status badges, waiting slot frames, and countdown overlays.
+Host Commentator top bar, player status badges, waiting slot frames, countdown
+overlays, and the connection banner of resilient rooms.
 -}
 
-import Game.Multiplayer as Multiplayer exposing (RemotePlayer, RoomState, RoomStatus(..))
+import Game.Multiplayer as Multiplayer exposing (Connection, ConnectionState(..), RemotePlayer, RoleChange(..), RoomState, RoomStatus(..))
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -87,6 +94,39 @@ viewRoster room =
     div
         [ Attr.class "flex flex-wrap items-center justify-center gap-1.5" ]
         (List.map (viewRosterSeat room) (List.range 1 room.maxPlayers))
+
+
+{-| `viewRoster` with the seats of players who dropped out greyed and marked
+with `reconnectingLabel` (e.g. "reconnecting…") while the room keeps them.
+-}
+viewRosterWithConnection : { connection : Connection, reconnectingLabel : String } -> RoomState -> Html msg
+viewRosterWithConnection cfg room =
+    div
+        [ Attr.class "flex flex-wrap items-center justify-center gap-1.5" ]
+        (List.map
+            (\slot ->
+                if Multiplayer.seatConnected cfg.connection slot then
+                    viewRosterSeat room slot
+
+                else
+                    viewDroppedSeat cfg.reconnectingLabel room slot
+            )
+            (List.range 1 room.maxPlayers)
+        )
+
+
+viewDroppedSeat : String -> RoomState -> Int -> Html msg
+viewDroppedSeat label room slot =
+    case List.filter (\p -> p.slot == slot) room.players |> List.head of
+        Just p ->
+            span
+                [ Attr.class "px-2 py-0.5 rounded-lg text-xs font-semibold border border-dashed border-slate-600 text-slate-400 opacity-60 truncate max-w-[12rem]"
+                , Attr.title ("Slot " ++ String.fromInt slot)
+                ]
+                [ text (p.name ++ " · " ++ label) ]
+
+        Nothing ->
+            viewRosterSeat room slot
 
 
 viewRosterSeat : RoomState -> Int -> Html msg
@@ -184,3 +224,142 @@ viewCountdownOverlay cfg =
                 )
             ]
         ]
+
+
+{-| The words of `viewConnectionBanner`. `becameHost` gets the room code,
+`hostChanged` and `rejoinedAsPlayer` the new host's name.
+-}
+type alias ConnectionLabels =
+    { hostLost : String
+    , reconnecting : String
+    , migrating : String
+    , becameHost : String -> String
+    , hostChanged : String -> String
+    , rejoinedAsPlayer : String -> String
+    , continueSolo : String
+    , leave : String
+    }
+
+
+{-| English `ConnectionLabels`.
+-}
+englishConnectionLabels : ConnectionLabels
+englishConnectionLabels =
+    { hostLost = "Host disconnected — waiting for them to return…"
+    , reconnecting = "Reconnecting to the room…"
+    , migrating = "Taking over the room…"
+    , becameHost = \roomId -> "You are now hosting room " ++ roomId
+    , hostChanged = \name -> name ++ " is now hosting"
+    , rejoinedAsPlayer = \name -> name ++ " is hosting now — you rejoined as a player."
+    , continueSolo = "Continue solo"
+    , leave = "Leave"
+    }
+
+
+{-| Finnish `ConnectionLabels`.
+-}
+finnishConnectionLabels : ConnectionLabels
+finnishConnectionLabels =
+    { hostLost = "Isännän yhteys katkesi — odotetaan sen paluuta…"
+    , reconnecting = "Yhdistetään huoneeseen uudelleen…"
+    , migrating = "Otetaan huone hoitoon…"
+    , becameHost = \roomId -> "Olet nyt huoneen " ++ roomId ++ " isäntä"
+    , hostChanged = \name -> name ++ " on nyt isäntä"
+    , rejoinedAsPlayer = \name -> name ++ " on nyt isäntä — palasit pelaajaksi."
+    , continueSolo = "Jatka yksin"
+    , leave = "Poistu"
+    }
+
+
+{-| What `viewConnectionBanner` shows: the room's `connection`, the time now
+(`Time.posixToMillis`, for the countdown to `deadlineMs`), its words, and the
+messages of its two buttons while the host is lost. `onContinueSolo` should
+send `Game.Ports.leaveMultiplayerRoom ()` and stay on the race/sail page;
+`onLeave` is the game's usual Leave.
+-}
+type alias ConnectionBannerConfig msg =
+    { connection : Connection
+    , nowMs : Float
+    , labels : ConnectionLabels
+    , onContinueSolo : msg
+    , onLeave : msg
+    }
+
+
+{-| A banner across the top of the game for a resilient room's connection:
+the host lost (with a countdown, Continue solo and Leave), the room
+reconnecting or being taken over, or a change of host for a few seconds.
+Nothing while all is well.
+-}
+viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
+viewConnectionBanner cfg =
+    let
+        c =
+            cfg.connection
+
+        countdown =
+            case Multiplayer.connectionSecondsLeft cfg.nowMs c of
+                Just secs ->
+                    " " ++ String.fromInt (secs // 60) ++ ":" ++ String.padLeft 2 '0' (String.fromInt (modBy 60 secs))
+
+                Nothing ->
+                    ""
+
+        bar tone content =
+            div
+                [ Attr.class ("absolute top-14 inset-x-0 mx-auto w-fit max-w-[92vw] z-40 flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-2xl backdrop-blur-md border shadow-2xl pointer-events-auto text-xs font-bold " ++ tone)
+                , Attr.attribute "role" "status"
+                , Attr.attribute "aria-live" "polite"
+                ]
+                content
+
+        warning =
+            "bg-amber-950/90 border-amber-500/40 text-amber-100"
+
+        info =
+            "bg-slate-950/90 border-sky-500/40 text-sky-100"
+
+        button_ label msg primary =
+            button
+                [ Attr.type_ "button"
+                , onClick msg
+                , Attr.class
+                    (if primary then
+                        "px-3 py-1 rounded-xl bg-amber-400 hover:brightness-110 active:scale-95 text-slate-950 font-black cursor-pointer transition-all"
+
+                     else
+                        "px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-white/10 cursor-pointer transition-all"
+                    )
+                ]
+                [ text label ]
+    in
+    case c.state of
+        HostLost ->
+            bar warning
+                [ span [] [ text (cfg.labels.hostLost ++ countdown) ]
+                , button_ cfg.labels.continueSolo cfg.onContinueSolo True
+                , button_ cfg.labels.leave cfg.onLeave False
+                ]
+
+        Migrating ->
+            bar warning
+                [ span [] [ text cfg.labels.migrating ]
+                , button_ cfg.labels.leave cfg.onLeave False
+                ]
+
+        Reconnecting ->
+            bar warning [ span [] [ text cfg.labels.reconnecting ] ]
+
+        _ ->
+            case c.change of
+                BecameHost ->
+                    bar info [ span [] [ text (cfg.labels.becameHost c.roomId) ] ]
+
+                HostChanged ->
+                    bar info [ span [] [ text (cfg.labels.hostChanged c.changeName) ] ]
+
+                RejoinedAsPlayer ->
+                    bar info [ span [] [ text (cfg.labels.rejoinedAsPlayer c.changeName) ] ]
+
+                NoChange ->
+                    text ""

@@ -1,0 +1,138 @@
+# Resilient multiplayer rooms: how a game wires them
+
+`runtime/multiplayer.js` can keep a room going when its host reloads, drops
+off the network or leaves, and lets a dropped player back into its seat. It is
+**off by default**; a game turns it on and adds a banner. Nothing else about
+the room ports changes.
+
+## 1. Turn it on (`main.js`)
+
+```js
+const { ports } = bootGame({
+  // ...the game's own options...
+  multiplayer: { resilient: true },
+})
+```
+
+`bootGame` passes `multiplayer` to `createMultiplayerManager(ports, url, options)`.
+Other options (tests only): `storage` (default `sessionStorage`),
+`BroadcastChannel`, `window`, `now`, `setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`.
+
+With `resilient: true`:
+
+- each tab has a stable player id (`sessionStorage['brick-mp.playerId']`),
+  so a player who drops (or reloads) gets its seat, progress and finish back
+  within `MP_TIMING.RECONNECT_GRACE_MS` (60 s);
+- the room is saved in `sessionStorage` (`brick-mp.session.<ROOM>`), so a
+  reloaded page (and the `#room=` auto-join, which now calls
+  `resumeOrJoin`) re-opens the room as its host, or rejoins as the player in
+  the same seat;
+- `joinMultiplayerRoom` for the room the page is already in (as host or
+  player) only changes the vehicle;
+- the host pings its guests every 2 s; a guest that hears nothing for 6 s,
+  sees its channel or the room close, or is told the host is leaving, shows
+  "host lost" with a deadline;
+- the host's own signalling reconnects on its own ("Reconnecting…").
+
+The share.js options it uses (`Broadcaster` `reconnect`, `closeOnUnload:
+false`, `takeover`, `stop({ notifyRoom: false })`; `Viewer`
+`reconnectOnClosed`, `onChannelClose`) are all off by default for other users
+of share.js (brick-city).
+
+## 2. Subscribe to the connection (`Main.elm`)
+
+```elm
+import Game.Multiplayer as Multiplayer
+import Game.MultiplayerUI as MultiplayerUI
+import Game.Ports as GamePorts
+
+type Msg
+    = ...
+    | MultiplayerConnectionChanged Decode.Value
+    | ContinueSolo
+
+-- model: connection : Multiplayer.Connection   (init: Multiplayer.emptyConnection)
+--        nowMs : Float                         (an existing Time tick will do;
+--                                               the banner counts down to deadlineMs)
+
+subscriptions model =
+    Sub.batch
+        [ ...
+        , GamePorts.multiplayerConnectionChanged MultiplayerConnectionChanged
+        ]
+
+update msg model =
+    case msg of
+        MultiplayerConnectionChanged value ->
+            case Decode.decodeValue Multiplayer.decodeConnection value of
+                Ok connection -> ( { model | connection = connection }, Cmd.none )
+                Err _ -> ( model, Cmd.none )
+
+        ContinueSolo ->
+            -- Leave the room but stay on the race/sail page: the existing
+            -- `decodeRoomUpdate` -> Nothing handler already does that.
+            ( model, GamePorts.leaveMultiplayerRoom () )
+```
+
+`Connection` is separate from `RoomState`, which keeps its fields, so a
+game on an older brick-studio pin and one on a newer pin both compile.
+
+## 3. Show the banner (race / sail / garage views)
+
+```elm
+MultiplayerUI.viewConnectionBanner
+    { connection = model.connection
+    , nowMs = model.nowMs
+    , labels = MultiplayerUI.finnishConnectionLabels -- or englishConnectionLabels, or the game's I18n
+    , onContinueSolo = ContinueSolo
+    , onLeave = LeaveRoom -- the game's existing Leave message
+    }
+```
+
+```elm
+viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
+
+type alias ConnectionBannerConfig msg =
+    { connection : Connection, nowMs : Float, labels : ConnectionLabels
+    , onContinueSolo : msg, onLeave : msg }
+
+type alias ConnectionLabels =
+    { hostLost : String, reconnecting : String, migrating : String
+    , becameHost : String -> String        -- room code
+    , hostChanged : String -> String       -- new host's name
+    , rejoinedAsPlayer : String -> String  -- new host's name
+    , continueSolo : String, leave : String }
+```
+
+It renders nothing while all is well. In the lobby,
+`MultiplayerUI.viewRosterWithConnection { connection, reconnectingLabel }
+room` greys the seats of players who dropped out (`viewRoster` still works).
+
+## 4. Handle a change of role mid-session
+
+`multiplayerRoomStateChanged` may now change `role` (and `mySlot` stays) in
+the middle of a session:
+
+- **JoinedPlayer → HostCommentator**: this page took the room over
+  (`connection.change == BecameHost`). The game must treat itself as host
+  from that room state on: show the host controls (e.g. the lobby's start
+  button / `viewCommentatorHeader`), and send `startMultiplayerCountdown`
+  when the host would. A race in progress (`InRace`) goes on; a countdown
+  restarts from 3.
+- **HostCommentator → JoinedPlayer**: a reloaded host found its room taken
+  over (`connection.change == RejoinedAsPlayer`) and is now a player in the
+  room. Hide the host controls.
+
+Read the role from every room state; do not keep it from the room's start.
+`hostSlot` in `Connection` says who hosts (1 unless the room was taken over).
+
+## 5. Timings (`MP_TIMING` in `runtime/multiplayer.js`)
+
+| Constant | ms | Meaning |
+|---|---|---|
+| `HOST_PING_MS` | 2000 | host pings its guests |
+| `HOST_SILENCE_MS` | 6000 | guest reports the host lost |
+| `RECONNECT_GRACE_MS` | 60000 | a dropped player's seat is kept |
+| `HOST_RESUME_WINDOW_MS` | 10000 | a reloaded host tries to re-open its room |
+| `GRACE_LEAVE_MS` / `GRACE_UNEXPLAINED_MS` / `GRACE_RELOAD_MS` | 3000 / 15000 / 20000 | guests wait for the host |
+| `SESSION_MAX_AGE_MS` | 120000 | a saved room is resumed |

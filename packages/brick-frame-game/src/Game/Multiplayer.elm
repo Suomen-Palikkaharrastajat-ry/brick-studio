@@ -1,19 +1,27 @@
 module Game.Multiplayer exposing
-    ( RemotePlayer
+    ( Connection
+    , ConnectionState(..)
+    , RemotePlayer
     , Role(..)
+    , RoleChange(..)
     , RoomEvent
     , RoomState
     , RoomStatus(..)
+    , Seat
     , SessionMode(..)
+    , connectionSecondsLeft
+    , decodeConnection
     , decodeRoomState
     , decodeRoomUpdate
     , defaultCapacity
+    , emptyConnection
     , emptyRoomState
     , encodeEvent
     , encodeTelemetry
     , roleFromString
     , roleToString
     , roomCodeFrom
+    , seatConnected
     , sessionCapacity
     , slotBadgeClass
     , slotBorderClass
@@ -164,6 +172,163 @@ type alias RoomState =
     , maxPlayers : Int
     , events : List RoomEvent
     }
+
+
+{-| How this page is connected to its room (resilient rooms only, see
+`Connection`).
+
+  - `NotConnected`: in no room.
+  - `Connecting`: joining, or opening the room, for the first time.
+  - `Connected`: in touch with the room.
+  - `Reconnecting`: the host lost its signalling (or a reloaded host is
+    taking its room back); the game goes on meanwhile.
+  - `HostLost`: a player lost its host and waits for it until `deadlineMs`
+    (then a player takes the room over).
+  - `Migrating`: this page is taking the room over as its new host.
+
+-}
+type ConnectionState
+    = NotConnected
+    | Connecting
+    | Connected
+    | Reconnecting
+    | HostLost
+    | Migrating
+
+
+{-| A change of host to announce for a few seconds: this page became the host
+(`BecameHost`), another player did (`HostChanged`, named in `changeName`), or
+a reloaded host found its room taken over and rejoined as a player
+(`RejoinedAsPlayer`, the new host in `changeName`).
+-}
+type RoleChange
+    = NoChange
+    | BecameHost
+    | HostChanged
+    | RejoinedAsPlayer
+
+
+{-| One taken seat of the room; `connected` is False while the room keeps it
+for a player that dropped out (about a minute).
+-}
+type alias Seat =
+    { slot : Int
+    , name : String
+    , connected : Bool
+    }
+
+
+{-| The connection of a resilient room, from the
+`Game.Ports.multiplayerConnectionChanged` port (read it with
+`decodeConnection`). It comes beside `RoomState`, which it does not change:
+`deadlineMs` is a `Time.posixToMillis` time, `hostSlot` the seat of the
+current host (1 unless the room was taken over).
+-}
+type alias Connection =
+    { roomId : String
+    , state : ConnectionState
+    , hostSlot : Int
+    , hostName : String
+    , deadlineMs : Maybe Float
+    , seats : List Seat
+    , change : RoleChange
+    , changeName : String
+    }
+
+
+{-| The connection of a page in no room.
+-}
+emptyConnection : Connection
+emptyConnection =
+    { roomId = ""
+    , state = NotConnected
+    , hostSlot = 1
+    , hostName = ""
+    , deadlineMs = Nothing
+    , seats = []
+    , change = NoChange
+    , changeName = ""
+    }
+
+
+{-| Whole seconds until `deadlineMs` at `nowMs` (never below 0).
+-}
+connectionSecondsLeft : Float -> Connection -> Maybe Int
+connectionSecondsLeft nowMs connection =
+    connection.deadlineMs
+        |> Maybe.map (\deadline -> max 0 (ceiling ((deadline - nowMs) / 1000)))
+
+
+{-| Whether the player in `slot` is connected; True for a seat the connection
+does not list (rooms that are not resilient).
+-}
+seatConnected : Connection -> Int -> Bool
+seatConnected connection slot =
+    List.filter (\s -> s.slot == slot) connection.seats
+        |> List.head
+        |> Maybe.map .connected
+        |> Maybe.withDefault True
+
+
+{-| JSON decoder for `multiplayerConnectionChanged`.
+-}
+decodeConnection : Decoder Connection
+decodeConnection =
+    Decode.map8 Connection
+        (optionalField "roomId" Decode.string "")
+        (optionalField "state" (Decode.map connectionStateFromString Decode.string) NotConnected)
+        (optionalField "hostSlot" Decode.int 1)
+        (optionalField "hostName" Decode.string "")
+        (optionalField "deadlineMs" (Decode.nullable Decode.float) Nothing)
+        (optionalField "seats" (Decode.list decodeSeat) [])
+        (optionalField "change" (Decode.map roleChangeFromString Decode.string) NoChange)
+        (optionalField "changeName" Decode.string "")
+
+
+decodeSeat : Decoder Seat
+decodeSeat =
+    Decode.map3 Seat
+        (Decode.field "slot" Decode.int)
+        (optionalField "name" Decode.string "")
+        (optionalField "connected" Decode.bool True)
+
+
+connectionStateFromString : String -> ConnectionState
+connectionStateFromString str =
+    case str of
+        "connecting" ->
+            Connecting
+
+        "connected" ->
+            Connected
+
+        "reconnecting" ->
+            Reconnecting
+
+        "host_lost" ->
+            HostLost
+
+        "migrating" ->
+            Migrating
+
+        _ ->
+            NotConnected
+
+
+roleChangeFromString : String -> RoleChange
+roleChangeFromString str =
+    case str of
+        "became_host" ->
+            BecameHost
+
+        "host_changed" ->
+            HostChanged
+
+        "rejoined_as_player" ->
+            RejoinedAsPlayer
+
+        _ ->
+            NoChange
 
 
 {-| How a host opens a room: a two-player split screen, or a grid session.

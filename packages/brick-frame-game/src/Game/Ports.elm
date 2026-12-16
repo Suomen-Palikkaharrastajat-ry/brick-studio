@@ -14,6 +14,7 @@ port module Game.Ports exposing
     , hashChanged
     , joinMultiplayerRoom
     , leaveMultiplayerRoom
+    , multiplayerConnectionChanged
     , multiplayerError
     , multiplayerRoomStateChanged
     , multiplayerVehicleLoaded
@@ -215,6 +216,15 @@ port leaveMultiplayerRoom : () -> Cmd msg
 {-| Incoming room state update from WebRTC signaling runtime.
 -}
 port multiplayerRoomStateChanged : (Json.Decode.Value -> msg) -> Sub msg
+
+
+{-| The connection of a resilient room changed: reconnecting, host lost (with
+a deadline), a new host, seats dropped or back. Read it with
+`Game.Multiplayer.decodeConnection`; show it with
+`Game.MultiplayerUI.viewConnectionBanner`. Sent only by a runtime made with
+`{ resilient: true }` (see `docs/multiplayer-resilience.md`).
+-}
+port multiplayerConnectionChanged : (Json.Decode.Value -> msg) -> Sub msg
 
 
 {-| Another player's vehicle arrived: `id` is the `vehicleId` the room state

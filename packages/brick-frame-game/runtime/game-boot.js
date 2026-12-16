@@ -42,6 +42,9 @@ const DEFAULT_INDICES_BASE = 'https://catalog.palikkaharrastajat.fi/indices'
  * - `tiltSteer`: `{ storageKey }` to turn on the calibrated tilt steering of
  *   `tilt-steer.js` (`calibrateTilt`, `tiltSteer`, `tiltStatus` ports).
  * - `node`: the element Elm takes over (default `#app`).
+ * - `multiplayer`: options of `createMultiplayerManager`, e.g.
+ *   `{ resilient: true }` for reconnect, resume and host migration (see
+ *   `docs/multiplayer-resilience.md`).
  */
 export function bootGame({
   elm,
@@ -52,6 +55,7 @@ export function bootGame({
   tiltFormat,
   tiltSteer,
   node = document.getElementById('app'),
+  multiplayer: multiplayerOptions,
 }) {
   const ldrawBase = env.VITE_LDRAW_BASE || DEFAULT_LDRAW_BASE
   const indicesBase = env.VITE_LDRAW_INDICES_BASE || DEFAULT_INDICES_BASE
@@ -91,7 +95,7 @@ export function bootGame({
   })
 
   const ports = runtime.app?.ports
-  const multiplayer = createMultiplayerManager(ports)
+  const multiplayer = createMultiplayerManager(ports, undefined, multiplayerOptions)
   const qrScanner = createQrCameraScanner(ports, {
     onScanned: (hash) => {
       const bytes = decodeHashToByteArray(hash)

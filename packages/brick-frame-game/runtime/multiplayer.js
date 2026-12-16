@@ -42,7 +42,39 @@
  * `events: [{ slot, ...event }]`, deduplicated by (slot, id). Events travel
  * over the same DataChannels as telemetry, never through the signalling.
  *
- * All multiplayer state is kept in memory.
+ * All multiplayer state is kept in memory, unless `resilient: true` (below).
+ *
+ * ── Resilient rooms (`createMultiplayerManager(ports, url, { resilient: true })`)
+ *
+ * Off by default; `bootGame({ multiplayer: { resilient: true } })` turns it
+ * on. Then:
+ *
+ *   - Each tab has a stable `playerId` (sessionStorage `brick-mp.playerId`,
+ *     re-made when a duplicated tab is found over BroadcastChannel
+ *     `brick-mp`). `join` carries `{ playerId, tabId, lastSlot }`; the host
+ *     gives a returning player its seat back, with its progress, and keeps a
+ *     dropped player's seat for `MP_TIMING.RECONNECT_GRACE_MS`. A join that
+ *     claims the host's id, or a seat still open from another tab, gets a
+ *     fresh id (`assignedPlayerId` in its welcome), never that seat.
+ *   - The host pings every guest every `HOST_PING_MS`; a guest that hears
+ *     nothing for `HOST_SILENCE_MS`, sees its channel close or the room
+ *     close, or gets `host_leaving`, reports `host_lost` with a deadline.
+ *   - The host's signalling reconnects on its own (`Broadcaster` option
+ *     `reconnect`); the host reports `reconnecting` meanwhile.
+ *   - Host and guests save their room in sessionStorage
+ *     (`brick-mp.session.<ROOM>`, about once a second and on `pagehide`), so
+ *     a reload resumes it: `resumeOrJoin(roomId, name, vehicle)` (what the
+ *     `joinMultiplayerRoom` port and the `#room=` auto-join use) re-opens the
+ *     room as its host for up to `HOST_RESUME_WINDOW_MS`, and otherwise joins
+ *     as a player with the old seat. A reloading host tells the guests
+ *     (`host_leaving`, reason `reload`) so they wait for it.
+ *   - Elm hears of all this through the `multiplayerConnectionChanged` port
+ *     (see `connectionMessage` and `Game.Multiplayer.decodeConnection`).
+ *     `multiplayerRoomStateChanged` is unchanged, except that a page's `role`
+ *     can change in the middle of a session (a reloaded host that could not
+ *     take its room back becomes a player).
+ *
+ * See `docs/multiplayer-resilience.md` in this package for how a game wires it.
  */
 import { Broadcaster, Viewer, randomRoomId, DEFAULT_SIGNALING_URL } from './share.js'
 import { VehicleExchange, MAX_VEHICLE_PARTS, vehicleIdFor } from './vehicle-registry.js'
@@ -50,6 +82,74 @@ import { VehicleExchange, MAX_VEHICLE_PARTS, vehicleIdFor } from './vehicle-regi
 const HOST_PEER = 'host'
 const DEFAULT_CAPACITY = 4 // rooms from hosts that did not say how many
 const MAX_CAPACITY = 8
+
+/**
+ * Timings of resilient rooms (ms). Their order matters: a reloading host
+ * tries to take its room back (`HOST_RESUME_WINDOW_MS`) well before its
+ * guests stop waiting for it (`GRACE_RELOAD_MS`), and a guest declares the
+ * host lost only after missing a few pings (`HOST_SILENCE_MS`).
+ */
+export const MP_TIMING = Object.freeze({
+  /** The host pings every guest this often. */
+  HOST_PING_MS: 2000,
+  /** A guest that hears nothing from its host this long reports it lost. */
+  HOST_SILENCE_MS: 6000,
+  /** The host keeps a dropped player's seat (and progress) this long. */
+  RECONNECT_GRACE_MS: 60000,
+  /** A reloaded host tries to re-open its room for this long. */
+  HOST_RESUME_WINDOW_MS: 10000,
+  /** Delays between a reloaded host's attempts (the last one repeats). */
+  HOST_RESUME_RETRY_MS: [500, 1000, 1500, 2000, 3000],
+  /** How long guests wait for the host, by what they know of its leaving. */
+  GRACE_LEAVE_MS: 3000,
+  GRACE_RELOAD_MS: 20000,
+  GRACE_UNEXPLAINED_MS: 15000,
+  /** The n-th candidate to take over a room waits n times this much more. */
+  CANDIDATE_STAGGER_MS: 3000,
+  /** A named successor retries a refused takeover this often, this long. */
+  SUCCESSOR_RETRY_MS: 500,
+  SUCCESSOR_WINDOW_MS: 5000,
+  /** A host whose signalling has failed this long, with no guest left, becomes a guest. */
+  DEMOTE_AFTER_MS: 10000,
+  /** A saved room is resumed only if saved within this time. */
+  SESSION_MAX_AGE_MS: 120000,
+  /** The saved room is refreshed this often. */
+  SESSION_SAVE_MS: 1000,
+  /** How long a new tab waits for another tab with its player id to answer. */
+  DUPLICATE_PROBE_MS: 150,
+  /** How long a change of host is announced. */
+  NOTICE_MS: 6000,
+  /** How often the connection is checked. */
+  MONITOR_MS: 500,
+})
+
+const PLAYER_ID_KEY = 'brick-mp.playerId'
+const NAME_KEY = 'brick-mp.name'
+const VEHICLE_KEY = 'brick-mp.vehicle'
+const SESSION_PREFIX = 'brick-mp.session.'
+const TAB_CHANNEL = 'brick-mp'
+
+function randomId(len = 12) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  let id = ''
+  const rnd = new Uint32Array(len)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(rnd)
+  else for (let i = 0; i < len; i++) rnd[i] = Math.floor(Math.random() * 0xffffffff)
+  for (let i = 0; i < len; i++) id += alphabet[rnd[i] % alphabet.length]
+  return id
+}
+
+function defaultStorage() {
+  try {
+    return globalThis.sessionStorage || null
+  } catch {
+    return null
+  }
+}
+
+function validPlayerId(id) {
+  return typeof id === 'string' && id.length > 0 && id.length <= 64
+}
 
 /** How long a sender repeats an event, and the host keeps it (ms). */
 export const EVENT_TTL_MS = 2000
@@ -176,10 +276,32 @@ function readPendingRoomId() {
   }
 }
 
+/**
+ * The multiplayer runtime of a page. `options`:
+ *
+ *   - `resilient`: reconnect, resume and (host) migration, see the header.
+ *     Off by default.
+ *   - `storage`: a Storage for the resilient player id and saved room
+ *     (default `sessionStorage`), `BroadcastChannel` (default the global; null
+ *     skips the duplicate-tab check), `window` (an event target for
+ *     `pagehide`/`pageshow`, default the global).
+ *   - `now`, `setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`:
+ *     clock and timers, for tests.
+ *   - `Broadcaster`, `Viewer`: the transport classes, for tests.
+ */
 export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING_URL, options = {}) {
   const BroadcasterClass = options.Broadcaster || Broadcaster
   const ViewerClass = options.Viewer || Viewer
   const debug = Boolean(options.debug ?? (typeof globalThis !== 'undefined' && globalThis.__BRICK_MP_DEBUG))
+  const resilient = Boolean(options.resilient)
+  const timers = {
+    setTimeout: options.setTimeout || ((fn, ms) => setTimeout(fn, ms)),
+    clearTimeout: options.clearTimeout || ((id) => clearTimeout(id)),
+    setInterval: options.setInterval || ((fn, ms) => setInterval(fn, ms)),
+    clearInterval: options.clearInterval || ((id) => clearInterval(id)),
+  }
+  const storage = resilient ? (options.storage !== undefined ? options.storage : defaultStorage()) : null
+  const transportTimers = options.setTimeout ? timers : {}
 
   let broadcaster = null
   let viewer = null
@@ -202,6 +324,32 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
   const now = options.now || (() => Date.now())
   const eventOptions = { now }
+
+  // ── Resilient state (unused unless `resilient`) ──────────────────────────
+  let myPlayerId = ''
+  const tabId = randomId(8)
+  const playerSlots = new Map() // host: playerId -> slot
+  const purgeTimers = new Map() // host: slot -> timer of a dropped seat
+  let pingTimer = null
+  let monitorTimer = null
+  let resumeTimer = null
+  let lastSave = 0
+  let lastSlotHint = 0 // guest: the seat to ask for (a resumed session)
+  let connState = 'none' // none|connecting|connected|reconnecting|host_lost|migrating
+  let connDeadline = null
+  let lostReason = ''
+  let lostAt = 0
+  let lastHostMsgAt = 0
+  let hostSlot = 1
+  let hostPlayerId = ''
+  let notice = '' // '' | 'became_host' | 'host_changed' | 'rejoined_as_player'
+  let noticeName = ''
+  let noticeUntil = 0
+  let pendingRejoinNotice = false
+  let lastConnectionKey = ''
+  let identitySettled = true
+  const identityQueue = []
+
   // This player's own recent events (sent with every telemetry while current).
   const myEvents = new EventLog(eventOptions)
   // Host only: slot -> EventLog of what that player told the host.
@@ -282,6 +430,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       myVehicleReady = Promise.resolve('')
       return myVehicleReady
     }
+    if (resilient) storageSet(VEHICLE_KEY, text)
     myVehicleReady = exchange.register(text).then(
       (id) => {
         myVehicleId = id
@@ -320,6 +469,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       finished: Boolean(p.finished),
       finishTime: p.finishTime !== undefined && p.finishTime !== null ? Number(p.finishTime) : undefined,
       events: eventsOf(p),
+      ...(resilient ? { playerId: p.playerId || '', connected: p.connected !== false } : {}),
     }
   }
 
@@ -375,6 +525,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       countdown: countdownSeconds,
       maxPlayers: roomCapacity,
       players: Array.from(players.values()).map(publicPlayer),
+      ...(resilient ? { hostSlot: mySlot, hostPlayerId: myPlayerId } : {}),
       ...extra,
     }
   }
@@ -423,6 +574,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       players: playerList,
       events,
     })
+    emitConnection()
   }
 
   function broadcastRoomState() {
@@ -436,9 +588,300 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     emitRoomState()
   }
 
+  // ── Resilient: identity, storage, connection state ───────────────────────
+
+  function storageGet(key) {
+    try {
+      return storage ? storage.getItem(key) : null
+    } catch {
+      return null
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      storage?.setItem(key, value)
+    } catch {
+      // full or blocked: the room just is not resumable
+    }
+  }
+
+  function storageRemove(key) {
+    try {
+      storage?.removeItem(key)
+    } catch {
+      // ignore
+    }
+  }
+
+  function dropSavedSessions() {
+    if (!storage) return
+    try {
+      const keys = []
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i)
+        if (k && k.startsWith(SESSION_PREFIX)) keys.push(k)
+      }
+      for (const k of keys) storage.removeItem(k)
+    } catch {
+      // ignore
+    }
+  }
+
+  function setPlayerId(id) {
+    const old = myPlayerId
+    myPlayerId = id
+    storageSet(PLAYER_ID_KEY, id)
+    if (old && role === 'host') {
+      const me = players.get(mySlot)
+      if (me && me.playerId === old) {
+        me.playerId = id
+        me.id = id
+        playerSlots.delete(old)
+        playerSlots.set(id, mySlot)
+      }
+    }
+  }
+
+  /** Run `fn` once this tab knows its player id (see the duplicate check). */
+  function withIdentity(fn) {
+    if (identitySettled) {
+      fn()
+      return
+    }
+    const mySession = session
+    identityQueue.push(() => {
+      if (session === mySession) fn()
+    })
+  }
+
+  if (resilient) {
+    const saved = storageGet(PLAYER_ID_KEY)
+    setPlayerId(validPlayerId(saved) ? saved : randomId())
+    const BC = options.BroadcastChannel !== undefined ? options.BroadcastChannel : globalThis.BroadcastChannel
+    if (BC) {
+      // A duplicated tab copies sessionStorage, player id and saved room
+      // included: ask whether a live tab already is this player.
+      let channel = null
+      try {
+        channel = new BC(TAB_CHANNEL)
+      } catch {
+        channel = null
+      }
+      if (channel) {
+        identitySettled = false
+        let duplicate = false
+        channel.onmessage = (e) => {
+          const d = e?.data
+          if (!d || d.playerId !== myPlayerId) return
+          if (d.type === 'who' && identitySettled) channel.postMessage({ type: 'here', playerId: myPlayerId })
+          else if (d.type === 'here' && !identitySettled) duplicate = true
+        }
+        channel.postMessage({ type: 'who', playerId: myPlayerId })
+        timers.setTimeout(() => {
+          if (duplicate) {
+            log('duplicate tab: new player id')
+            setPlayerId(randomId())
+            dropSavedSessions()
+          }
+          identitySettled = true
+          for (const fn of identityQueue.splice(0)) fn()
+        }, MP_TIMING.DUPLICATE_PROBE_MS)
+      }
+    }
+  }
+
+  function graceFor(reason) {
+    if (reason === 'leave') return MP_TIMING.GRACE_LEAVE_MS
+    if (reason === 'reload') return MP_TIMING.GRACE_RELOAD_MS
+    return MP_TIMING.GRACE_UNEXPLAINED_MS
+  }
+
+  function hostRecord() {
+    for (const p of players.values()) if (p.slot === hostSlot) return p
+    return null
+  }
+
+  /** What `multiplayerConnectionChanged` carries (see `Game.Multiplayer.Connection`). */
+  function connectionMessage() {
+    const t = now()
+    const showNotice = notice && t < noticeUntil
+    return {
+      roomId: roomId || '',
+      role: role || '',
+      state: roomId ? connState : 'none',
+      hostSlot: role === 'host' ? mySlot : hostSlot,
+      hostName: (role === 'host' ? myName : hostRecord()?.name) || '',
+      deadlineMs: connState === 'host_lost' || connState === 'migrating' ? connDeadline : null,
+      seats: Array.from(players.values())
+        .sort((a, b) => a.slot - b.slot)
+        .map((p) => ({ slot: p.slot, name: p.name || `Player ${p.slot}`, connected: p.connected !== false })),
+      change: showNotice ? notice : '',
+      changeName: showNotice ? noticeName : '',
+    }
+  }
+
+  function emitConnection() {
+    if (!resilient) return
+    const msg = connectionMessage()
+    const key = JSON.stringify(msg)
+    if (key === lastConnectionKey) return
+    lastConnectionKey = key
+    ports?.multiplayerConnectionChanged?.send(msg)
+  }
+
+  function setConn(state, deadline = null) {
+    connState = state
+    connDeadline = deadline
+    emitConnection()
+  }
+
+  function announce(kind, name = '') {
+    notice = kind
+    noticeName = name
+    noticeUntil = now() + MP_TIMING.NOTICE_MS
+    emitConnection()
+  }
+
+  function sessionKey(id) {
+    return SESSION_PREFIX + String(id || '').toUpperCase()
+  }
+
+  function saveSession() {
+    if (!resilient || !roomId || !role) return
+    lastSave = now()
+    const record = {
+      v: 1,
+      roomId,
+      role,
+      playerId: myPlayerId,
+      name: myName,
+      courseId: roomCourseId,
+      capacity: roomCapacity,
+      status: roomStatus,
+      countdown: countdownSeconds,
+      mySlot,
+      players: role === 'host'
+        ? Array.from(players.values()).map((p) => ({
+            slot: p.slot,
+            playerId: p.playerId || '',
+            name: p.name,
+            vehicleId: p.vehicleId || '',
+            vehicleReady: Boolean(p.vehicleReady),
+            pos: p.pos,
+            rot: p.rot,
+            speed: p.speed,
+            progress: p.progress,
+            finished: Boolean(p.finished),
+            finishTime: p.finishTime,
+          }))
+        : [],
+      savedAt: lastSave,
+    }
+    storageSet(sessionKey(roomId), JSON.stringify(record))
+  }
+
+  function loadSession(id) {
+    const raw = storageGet(sessionKey(id))
+    if (!raw) return null
+    try {
+      const rec = JSON.parse(raw)
+      if (!rec || typeof rec !== 'object' || rec.roomId !== String(id).toUpperCase()) return null
+      if (!(now() - Number(rec.savedAt) < MP_TIMING.SESSION_MAX_AGE_MS)) return null
+      if (rec.playerId !== myPlayerId) return null
+      return rec
+    } catch {
+      return null
+    }
+  }
+
+  /** The name this tab last played under (for the `#room=` auto-join). */
+  function savedName() {
+    return resilient ? storageGet(NAME_KEY) || '' : ''
+  }
+
+  function rememberName(name) {
+    if (resilient && name) storageSet(NAME_KEY, name)
+  }
+
+  function startMonitor() {
+    if (!resilient || monitorTimer) return
+    monitorTimer = timers.setInterval(monitor, MP_TIMING.MONITOR_MS)
+  }
+
+  function stopTimers() {
+    for (const id of purgeTimers.values()) timers.clearTimeout(id)
+    purgeTimers.clear()
+    if (pingTimer) timers.clearInterval(pingTimer)
+    pingTimer = null
+    if (monitorTimer) timers.clearInterval(monitorTimer)
+    monitorTimer = null
+    if (resumeTimer) timers.clearTimeout(resumeTimer)
+    resumeTimer = null
+  }
+
+  function monitor() {
+    const t = now()
+    if (role === 'player' && connState === 'connected' && t - lastHostMsgAt > MP_TIMING.HOST_SILENCE_MS) {
+      hostLost('unexplained')
+    }
+    if (notice && t >= noticeUntil) {
+      notice = ''
+      noticeName = ''
+      emitConnection()
+    }
+    if (t - lastSave >= MP_TIMING.SESSION_SAVE_MS) saveSession()
+  }
+
+  /** Guest: the host went quiet, closed its channel or the room, or said it is leaving. */
+  function hostLost(reason) {
+    if (!resilient || role !== 'player') return
+    if (connState !== 'connected') return
+    lostReason = reason
+    lostAt = now()
+    log('host lost', reason)
+    setConn('host_lost', lostAt + graceFor(reason))
+  }
+
+  /** Guest: a message from a host; it is (back) in touch. */
+  function hostAlive() {
+    lastHostMsgAt = now()
+    if (connState !== 'connected') {
+      lostReason = ''
+      setConn('connected')
+    }
+  }
+
+  function onPageHide() {
+    if (!roomId) return
+    if (role === 'host' && broadcaster) {
+      try {
+        broadcaster.broadcast?.({ type: 'host_leaving', reason: 'reload' })
+      } catch {}
+    }
+    saveSession()
+  }
+
+  function onPageShow(e) {
+    // Back from the bfcache: the connections are gone, resume the room.
+    if (!e?.persisted || !roomId) return
+    const rid = roomId
+    const name = myName
+    const vehicle = myVehicleId ? exchange.get(myVehicleId) || '' : ''
+    saveSession()
+    cleanup({ notifyRoom: false })
+    resumeOrJoin(rid, name, vehicle)
+  }
+
+  if (resilient) {
+    const win = options.window !== undefined ? options.window : (typeof window !== 'undefined' ? window : null)
+    win?.addEventListener?.('pagehide', onPageHide)
+    win?.addEventListener?.('pageshow', onPageShow)
+  }
+
   // ── Host ──────────────────────────────────────────────────────────────────
 
-  function startHost(requestedRoomId, courseId, hostName, hostVehicle, capacity) {
+  function startHost(requestedRoomId, courseId, hostName, hostVehicle, capacity, resume = null) {
     cleanup()
     const mySession = session
     role = 'host'
@@ -446,14 +889,16 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     roomCourseId = typeof courseId === 'string' ? courseId : ''
     lastRoomId = roomId
     roomCapacity = clampCapacity(capacity ?? DEFAULT_CAPACITY)
-    mySlot = 1
+    mySlot = resume && Number.isInteger(resume.mySlot) && resume.mySlot > 0 ? resume.mySlot : 1
     myName = hostName || 'Host'
     roomStatus = 'lobby'
+    rememberName(myName)
 
-    // Slot 1 is always the Host
-    players.set(1, {
-      slot: 1,
-      id: 'host',
+    // Slot 1 is always the Host (a resumed host keeps the seat it had)
+    players.set(mySlot, {
+      slot: mySlot,
+      id: resilient ? myPlayerId : 'host',
+      playerId: resilient ? myPlayerId : undefined,
       name: myName,
       vehicleId: '',
       vehicleReady: false,
@@ -463,9 +908,15 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       progress: 0,
       finished: false,
     })
+    if (resilient) {
+      playerSlots.set(myPlayerId, mySlot)
+      hostSlot = mySlot
+      hostPlayerId = myPlayerId
+      if (resume) restoreRoom(resume)
+    }
     setLocalVehicle(hostVehicle).then((id) => {
       if (session !== mySession) return
-      const me = players.get(1)
+      const me = players.get(mySlot)
       if (me) {
         me.vehicleId = id
         me.vehicleReady = Boolean(id)
@@ -473,35 +924,147 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       broadcastRoomState()
     })
 
-    broadcaster = new BroadcasterClass(signalingUrl, {
+    if (resilient) {
+      startMonitor()
+      setConn(resume ? 'reconnecting' : 'connecting')
+    }
+    openBroadcaster(mySession, resume ? now() : 0)
+  }
+
+  /** Resumed or handed-over room: the other players wait for their rejoin. */
+  function restoreRoom(rec) {
+    if (typeof rec.status === 'string') roomStatus = rec.status
+    if (Number.isFinite(rec.countdown)) countdownSeconds = rec.countdown
+    const t = now()
+    for (const p of Array.isArray(rec.players) ? rec.players : []) {
+      if (!p || !Number.isInteger(p.slot) || p.slot < 1 || p.slot > roomCapacity) continue
+      if (p.slot === mySlot || p.playerId === myPlayerId) continue
+      const record = {
+        slot: p.slot,
+        id: p.playerId || `slot${p.slot}`,
+        playerId: p.playerId || '',
+        name: p.name || `Player ${p.slot}`,
+        vehicleId: p.vehicleId || '',
+        vehicleReady: Boolean(p.vehicleId) && exchange.has(p.vehicleId),
+        pos: p.pos || [0, 0, 0],
+        rot: p.rot || [0, 0, 0],
+        speed: Number(p.speed) || 0,
+        progress: Number(p.progress) || 0,
+        finished: Boolean(p.finished),
+        finishTime: p.finishTime,
+        connected: false,
+        leftAt: t,
+      }
+      players.set(p.slot, record)
+      if (record.playerId) playerSlots.set(record.playerId, p.slot)
+      schedulePurge(p.slot, record.playerId)
+    }
+  }
+
+  function openBroadcaster(mySession, resumeStartedAt) {
+    const b = new BroadcasterClass(signalingUrl, {
       roomId,
       onViewers: () => {},
       onParticipantMessage: (viewerId, msg) => {
-        handleViewerMessage(viewerId, msg)
+        if (broadcaster === b) handleViewerMessage(viewerId, msg)
       },
       onParticipantLeave: (viewerId) => {
-        handleViewerLeave(viewerId)
+        if (broadcaster === b) handleViewerLeave(viewerId)
       },
       onError: (err) => {
-        reportError(err?.message || err)
+        if (broadcaster === b) reportError(err?.message || err)
       },
+      ...(resilient
+        ? {
+            reconnect: true,
+            closeOnUnload: false,
+            takeover: true,
+            onStatus: (status) => {
+              if (broadcaster !== b || session !== mySession) return
+              if (status === 'reconnecting') setConn('reconnecting')
+              else if (status === 'live') setConn('connected')
+            },
+            ...transportTimers,
+          }
+        : {}),
     })
+    broadcaster = b
 
-    broadcaster.start().then(() => {
+    b.start().then(() => {
       // Left (or hosting another room) before signalling was up: say nothing,
       // or Elm would hear of a room it is no longer in.
       if (session !== mySession) return
+      if (resilient) {
+        setConn('connected')
+        if (!pingTimer) {
+          pingTimer = timers.setInterval(() => {
+            try {
+              broadcaster?.broadcast?.({ type: 'ping' })
+            } catch {}
+          }, MP_TIMING.HOST_PING_MS)
+        }
+        if (roomStatus === 'countdown') startCountdown()
+        saveSession()
+      }
       emitRoomState()
     }).catch((err) => {
       if (session !== mySession) return
+      if (resilient && resumeStartedAt) {
+        // Most likely the old socket of this very host is still open, or
+        // another player took the room over: try again, then join as a guest.
+        try { b.stop({ notifyRoom: false }) } catch {}
+        if (broadcaster === b) broadcaster = null
+        const elapsed = now() - resumeStartedAt
+        if (elapsed < MP_TIMING.HOST_RESUME_WINDOW_MS) {
+          const delays = MP_TIMING.HOST_RESUME_RETRY_MS
+          const attempt = (b.resumeAttempt || 0)
+          const delay = delays[Math.min(attempt, delays.length - 1)]
+          resumeTimer = timers.setTimeout(() => {
+            resumeTimer = null
+            if (session !== mySession) return
+            openBroadcaster(mySession, resumeStartedAt)
+            if (broadcaster) broadcaster.resumeAttempt = attempt + 1
+          }, delay)
+          return
+        }
+        log('resume failed: joining as a player')
+        becomeGuest()
+        return
+      }
       reportError(err?.message || 'Could not start host session')
     })
+  }
+
+  /** A host that cannot hold its room any longer joins it as a player, keeping its seat. */
+  function becomeGuest() {
+    const rid = roomId
+    const name = myName
+    const slot = mySlot
+    const vehicle = myVehicleId ? exchange.get(myVehicleId) || '' : ''
+    joinRoom(rid, name, vehicle, { lastSlot: slot, keepPayloads: true })
+    pendingRejoinNotice = true
+  }
+
+  function schedulePurge(slot, playerId) {
+    const old = purgeTimers.get(slot)
+    if (old) timers.clearTimeout(old)
+    purgeTimers.set(slot, timers.setTimeout(() => {
+      purgeTimers.delete(slot)
+      const r = players.get(slot)
+      if (!r || r.connected !== false || (r.playerId || '') !== (playerId || '')) return
+      players.delete(slot)
+      eventLogs.delete(slot)
+      if (playerId && playerSlots.get(playerId) === slot) playerSlots.delete(playerId)
+      broadcastRoomState()
+    }, MP_TIMING.RECONNECT_GRACE_MS))
   }
 
   function allocateSlot(viewerId) {
     let assignedSlot = viewerSlotMap.get(viewerId)
     if (!assignedSlot) {
-      for (let s = 2; s <= roomCapacity; s++) {
+      // The host's own seat is taken, whichever it is; so are dropped seats
+      // kept for their players' return.
+      for (let s = 1; s <= roomCapacity; s++) {
         if (!players.has(s)) {
           assignedSlot = s
           break
@@ -518,9 +1081,46 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     if (id && !exchange.has(id)) exchange.request(id, viewerId)
   }
 
+  /**
+   * Resilient host: the seat of a joining player, by its player id (its own
+   * seat back), else the seat it asks for (`lastSlot`) if free, else any.
+   */
+  function seatFor(viewerId, msg) {
+    let pid = validPlayerId(msg.playerId) ? msg.playerId : ''
+    let assignedPlayerId = ''
+    if (pid) {
+      const heldSlot = playerSlots.get(pid)
+      const holder = heldSlot ? players.get(heldSlot) : null
+      // A duplicated tab claims an id that is live elsewhere: give it its own.
+      const claimsHost = pid === myPlayerId
+      const heldElsewhere = holder && holder.playerId === pid && holder.connected !== false &&
+        holder.viewerId && holder.viewerId !== viewerId && holder.tabId !== msg.tabId &&
+        broadcaster?.dcs?.get?.(holder.viewerId)?.readyState === 'open'
+      if (claimsHost || heldElsewhere) {
+        pid = randomId()
+        assignedPlayerId = pid
+      }
+    } else {
+      pid = `v:${viewerId}`
+    }
+    let slot = viewerSlotMap.get(viewerId)
+    if (!slot) {
+      const held = playerSlots.get(pid)
+      if (held && (players.get(held)?.playerId || pid) === pid) slot = held
+    }
+    const wanted = Number(msg.lastSlot)
+    if (!slot && Number.isInteger(wanted) && wanted >= 1 && wanted <= roomCapacity) {
+      const r = players.get(wanted)
+      if (!r || r.playerId === pid) slot = wanted
+    }
+    if (!slot) slot = allocateSlot(viewerId)
+    return { slot, pid, assignedPlayerId }
+  }
+
   async function handleJoin(viewerId, msg) {
     const mySession = session
-    const assignedSlot = allocateSlot(viewerId)
+    const seat = resilient ? seatFor(viewerId, msg) : { slot: allocateSlot(viewerId) }
+    const assignedSlot = seat.slot
     if (!assignedSlot) {
       // Room full: tell this viewer, so it does not wait in the lobby forever.
       send(viewerId, { type: 'error', message: `This room is full (${roomCapacity} players).` })
@@ -528,9 +1128,10 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     }
     const isNew = !viewerSlotMap.has(viewerId)
     viewerSlotMap.set(viewerId, assignedSlot)
-    const record = players.get(assignedSlot) || {
+    const existing = players.get(assignedSlot)
+    const record = (existing && (!resilient || existing.playerId === seat.pid || existing.viewerId === viewerId)) ? existing : {
       slot: assignedSlot,
-      id: viewerId,
+      id: resilient ? seat.pid : viewerId,
       pos: [0, 0, 0],
       rot: [0, 0, 0],
       speed: 0,
@@ -538,6 +1139,24 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       finished: false,
     }
     record.name = msg.name || record.name || `Player ${assignedSlot}`
+    if (resilient) {
+      // An older viewer of the same player (a reconnect) no longer speaks for it.
+      if (record.viewerId && record.viewerId !== viewerId && viewerSlotMap.get(record.viewerId) === assignedSlot) {
+        viewerSlotMap.delete(record.viewerId)
+      }
+      record.id = seat.pid
+      record.playerId = seat.pid
+      record.viewerId = viewerId
+      record.tabId = typeof msg.tabId === 'string' ? msg.tabId : ''
+      record.connected = true
+      delete record.leftAt
+      const purge = purgeTimers.get(assignedSlot)
+      if (purge) {
+        timers.clearTimeout(purge)
+        purgeTimers.delete(assignedSlot)
+      }
+      playerSlots.set(seat.pid, assignedSlot)
+    }
     players.set(assignedSlot, record)
 
     let id = typeof msg.vehicleId === 'string' ? msg.vehicleId : ''
@@ -566,7 +1185,9 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
     if (isNew) {
       // Welcome only this viewer with its slot.
-      send(viewerId, roomStateMessage({ targetViewerId: viewerId, assignedSlot }))
+      const extra = { targetViewerId: viewerId, assignedSlot }
+      if (seat.assignedPlayerId) extra.assignedPlayerId = seat.assignedPlayerId
+      send(viewerId, roomStateMessage(extra))
     }
     broadcastRoomState()
   }
@@ -635,6 +1256,17 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     exchange.forgetPeer(viewerId)
     legacyInline.delete(viewerId)
     const slot = viewerSlotMap.get(viewerId)
+    if (slot && resilient) {
+      // Keep the seat for the player's return (see RECONNECT_GRACE_MS).
+      viewerSlotMap.delete(viewerId)
+      const record = players.get(slot)
+      if (!record || record.viewerId !== viewerId) return
+      record.connected = false
+      record.leftAt = now()
+      schedulePurge(slot, record.playerId)
+      broadcastRoomState()
+      return
+    }
     if (slot) {
       viewerSlotMap.delete(viewerId)
       players.delete(slot)
@@ -650,6 +1282,12 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     myVehicleReady.then((id) => {
       if (session !== mySession || !viewer) return
       const msg = { type: 'join', name: myName, vehicleId: id }
+      if (resilient) {
+        msg.playerId = myPlayerId
+        msg.tabId = tabId
+        const slot = mySlot || lastSlotHint
+        if (slot) msg.lastSlot = slot
+      }
       // The payload rides along once per session; afterwards (a reconnect or
       // a new host) the host asks for it with `need` if it lacks it.
       if (id && !exchange.wasSent(HOST_PEER, id)) msg.vehicle = exchange.get(id)
@@ -666,6 +1304,14 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
   async function handleHostMessage(msg) {
     if (!msg || typeof msg !== 'object') return
+    if (resilient && role === 'player') {
+      if (msg.type === 'host_leaving') {
+        hostLost(msg.reason === 'leave' || msg.reason === 'reload' ? msg.reason : 'unexplained')
+        return
+      }
+      hostAlive()
+      if (msg.type === 'ping') return
+    }
     if (exchange.handleMessage(HOST_PEER, msg)) return
 
     if (msg.type === 'error' && msg.message) {
@@ -678,6 +1324,21 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     if (typeof msg.courseId === 'string') roomCourseId = msg.courseId
     if (msg.assignedSlot && msg.targetViewerId) {
       mySlot = msg.assignedSlot
+      if (resilient && validPlayerId(msg.assignedPlayerId)) setPlayerId(msg.assignedPlayerId)
+    }
+    if (resilient) {
+      const nextHostSlot = Number.isInteger(msg.hostSlot) ? msg.hostSlot : 1
+      const nextHostId = typeof msg.hostPlayerId === 'string' ? msg.hostPlayerId : ''
+      const changed = hostPlayerId && nextHostId && nextHostId !== hostPlayerId
+      hostSlot = nextHostSlot
+      hostPlayerId = nextHostId
+      const hostName = Array.isArray(msg.players) ? msg.players.find((p) => p && p.slot === nextHostSlot)?.name || '' : ''
+      if (pendingRejoinNotice) {
+        pendingRejoinNotice = false
+        announce('rejoined_as_player', hostName)
+      } else if (changed) {
+        announce('host_changed', hostName)
+      }
     }
     roomStatus = msg.status || roomStatus
     countdownSeconds = msg.countdown !== undefined ? msg.countdown : countdownSeconds
@@ -709,8 +1370,8 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     emitRoomState()
   }
 
-  function joinRoom(targetRoomId, playerName, vehicle) {
-    cleanup()
+  function joinRoom(targetRoomId, playerName, vehicle, { lastSlot = 0, keepPayloads = false } = {}) {
+    cleanup({ keepPayloads })
     role = 'player'
     roomId = (targetRoomId || '').toUpperCase()
     lastRoomId = roomId
@@ -718,11 +1379,33 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     myName = playerName || 'Player'
     roomStatus = 'lobby'
     setLocalVehicle(vehicle)
+    if (resilient) {
+      lastSlotHint = Number.isInteger(lastSlot) ? lastSlot : 0
+      rememberName(myName)
+      hostPlayerId = ''
+      startMonitor()
+      setConn('connecting')
+    }
+    openViewer()
+  }
 
-    viewer = new ViewerClass(signalingUrl, roomId, {
+  function openViewer() {
+    const v = new ViewerClass(signalingUrl, roomId, {
       onSnapshot: (msg) => {
-        handleHostMessage(msg)
+        if (viewer === v) handleHostMessage(msg)
       },
+      ...(resilient
+        ? {
+            reconnectOnClosed: true,
+            onChannelClose: () => {
+              if (viewer === v) hostLost('unexplained')
+            },
+            onStatus: (status) => {
+              if (viewer === v && status === 'closed') hostLost('leave')
+            },
+            ...transportTimers,
+          }
+        : {}),
       onChannelOpen: () => {
         // A new connection: the host may be a new one, so it may ask again.
         exchange.forgetPeer(HOST_PEER)
@@ -733,12 +1416,43 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
         sendJoin()
       },
       onError: (err) => {
-        reportError(err?.message || err)
+        if (viewer === v) reportError(err?.message || err)
       },
     })
+    viewer = v
 
-    viewer.start().catch((err) => {
+    v.start().catch((err) => {
       reportError(err?.message || 'Could not connect to room')
+    })
+  }
+
+  /**
+   * Resilient: open `targetRoomId` as this tab last had it. Already in that
+   * room (as host or player): only the vehicle changes (when one is given).
+   * A host's own room saved moments ago (a reload): host it again. Otherwise
+   * join it, asking for the seat this tab had. Not resilient: `joinRoom`.
+   */
+  function resumeOrJoin(targetRoomId, playerName, vehicle) {
+    const rid = String(targetRoomId || '').toUpperCase()
+    if (!resilient) {
+      if (role === 'player' && viewer && rid === roomId) setVehicle(vehicle)
+      else joinRoom(rid, playerName, vehicle)
+      return
+    }
+    withIdentity(() => {
+      if (role && rid === roomId) {
+        if (vehicle) setVehicle(vehicle)
+        return
+      }
+      const rec = loadSession(rid)
+      const name = rec?.name || playerName
+      const payload = vehicle || (rec ? storageGet(VEHICLE_KEY) || '' : '')
+      if (rec && rec.role === 'host') {
+        log('resuming host of', rid)
+        startHost(rid, rec.courseId, name, payload, rec.capacity, rec)
+      } else {
+        joinRoom(rid, name, payload, { lastSlot: rec ? Number(rec.mySlot) || 0 : 0 })
+      }
     })
   }
 
@@ -749,7 +1463,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     setLocalVehicle(text).then((id) => {
       if (session !== mySession) return
       if (role === 'host') {
-        const me = players.get(1)
+        const me = players.get(mySlot)
         if (me && me.vehicleId !== id) {
           me.vehicleId = id
           me.vehicleReady = Boolean(id)
@@ -783,9 +1497,9 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
     if (role === 'host') {
       lastTelemetryKey = key
-      const current = players.get(1) || { slot: 1, id: 'host' }
+      const current = players.get(mySlot) || { slot: mySlot, id: 'host' }
       applyTelemetry(current, lean)
-      players.set(1, current)
+      players.set(mySlot, current)
       broadcastRoomState()
     } else if (role === 'player' && viewer && joinSent) {
       if (viewer.sendMessage({ type: 'telemetry', ...lean })) lastTelemetryKey = key
@@ -807,10 +1521,10 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     countdownSeconds = 3
     broadcastRoomState()
 
-    countdownTimer = setInterval(() => {
+    countdownTimer = timers.setInterval(() => {
       countdownSeconds--
       if (countdownSeconds <= 0) {
-        clearInterval(countdownTimer)
+        timers.clearInterval(countdownTimer)
         countdownTimer = null
         roomStatus = 'in_race'
         countdownSeconds = 0
@@ -819,30 +1533,43 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     }, 1000)
   }
 
-  function cleanup() {
+  /**
+   * Leave the current room on this page. `notifyRoom: false` keeps the
+   * room's other players connected to the signalling (a bfcache restore).
+   * `keepPayloads` keeps the vehicle payloads of a room this page stays in.
+   */
+  function cleanup({ notifyRoom = true, keepPayloads = false } = {}) {
     session++
     if (countdownTimer) {
-      clearInterval(countdownTimer)
+      timers.clearInterval(countdownTimer)
       countdownTimer = null
     }
     if (broadcaster) {
-      try {
-        broadcaster.stop()
-      } catch {}
+      const b = broadcaster
       broadcaster = null
+      try {
+        b.stop(notifyRoom ? undefined : { notifyRoom: false })
+      } catch {}
     }
     if (viewer) {
-      try {
-        viewer.stop()
-      } catch {}
+      const v = viewer
       viewer = null
+      try {
+        v.stop()
+      } catch {}
     }
     players.clear()
     viewerSlotMap.clear()
     roomCapacity = DEFAULT_CAPACITY
     legacyInline.clear()
     deliveredToElm.clear()
-    exchange.resetSession()
+    if (!keepPayloads) exchange.resetSession()
+    stopTimers()
+    playerSlots.clear()
+    connState = 'none'
+    connDeadline = null
+    lostReason = ''
+    hostSlot = 1
     joinSent = false
     lastTelemetryKey = ''
     lastTelemetry = null
@@ -864,7 +1591,9 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   ports?.joinMultiplayerRoom?.subscribe(({ roomId: rId, name, vehicle, vehicleHash }) => {
     const payload = vehicle ?? vehicleHash
     const target = rId || (role === 'player' ? roomId : '') || lastRoomId || readPendingRoomId()
-    if (role === 'player' && viewer && target === roomId) {
+    if (resilient && target) {
+      resumeOrJoin(target, name, payload)
+    } else if (role === 'player' && viewer && target === roomId) {
       // Already in that room: only the vehicle changes.
       setVehicle(payload)
     } else if (target) {
@@ -903,13 +1632,30 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   // a room, or the menu shows a room with no code whose Leave only sends this
   // again.
   ports?.leaveMultiplayerRoom?.subscribe(() => {
-    cleanup()
-    emitRoomState()
+    leaveRoom()
   })
+
+  /** Leave on purpose: the room is not resumed after this. */
+  function leaveRoom() {
+    const rid = roomId || lastRoomId
+    cleanup()
+    if (resilient && rid) storageRemove(sessionKey(rid))
+    emitRoomState()
+  }
 
   return {
     startHost,
     joinRoom,
+    resumeOrJoin,
+    leaveRoom,
+    savedName,
+    /** Whether reconnect, resume and migration are on. */
+    resilient,
+    get playerId() {
+      return myPlayerId
+    },
+    /** The latest `multiplayerConnectionChanged` message. */
+    connection: () => connectionMessage(),
     setVehicle,
     sendTelemetry,
     sendEvents,
