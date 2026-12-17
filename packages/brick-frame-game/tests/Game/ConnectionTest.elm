@@ -8,8 +8,12 @@ import Expect
 import Game.Multiplayer as Multiplayer exposing (ConnectionState(..), RoleChange(..))
 import Game.MultiplayerUI as MultiplayerUI
 import Game.Ports as Ports
+import Game.XboxHints exposing (Button(..))
+import Html.Attributes as Attr
 import Json.Decode as Decode
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 
 
 hostLostJson : String
@@ -87,6 +91,40 @@ suite =
                 in
                 MultiplayerUI.englishConnectionLabels.becameHost "ROOMA"
                     |> Expect.equal "You are now hosting room ROOMA"
+        , test "the banner shows controller glyphs beside its buttons only when given" <|
+            \_ ->
+                let
+                    cfg =
+                        { connection = { emptyConn | state = HostLost, deadlineMs = Just 15000 }
+                        , nowMs = 0
+                        , labels = MultiplayerUI.englishConnectionLabels
+                        , onContinueSolo = ()
+                        , onLeave = ()
+                        }
+
+                    hint name =
+                        Selector.attribute (Attr.attribute "data-xbox-hint" name)
+                in
+                Expect.all
+                    [ \_ ->
+                        MultiplayerUI.viewConnectionBannerWithHints (Just { continueSolo = BtnStart, leave = BtnView }) cfg
+                            |> Query.fromHtml
+                            |> Query.findAll [ Selector.tag "button" ]
+                            |> Expect.all
+                                [ Query.index 0 >> Query.has [ Selector.containing [ hint "Start" ], Selector.text "Continue solo" ]
+                                , Query.index 1 >> Query.has [ Selector.containing [ hint "View" ], Selector.text "Leave" ]
+                                ]
+                    , \_ ->
+                        MultiplayerUI.viewConnectionBanner cfg
+                            |> Query.fromHtml
+                            |> Query.findAll [ hint "Start" ]
+                            |> Query.count (Expect.equal 0)
+                    , \_ ->
+                        MultiplayerUI.viewConnectionBanner cfg
+                            |> Query.fromHtml
+                            |> Query.has [ Selector.text "0:15" ]
+                    ]
+                    ()
         , test "room states with the new fields still decode as before" <|
             \_ ->
                 Decode.decodeString Multiplayer.decodeRoomState roomJson

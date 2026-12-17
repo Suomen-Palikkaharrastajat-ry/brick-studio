@@ -1,6 +1,7 @@
 module Game.MultiplayerUI exposing
     ( CommentatorHeaderConfig
     , ConnectionBannerConfig
+    , ConnectionHints
     , ConnectionLabels
     , CountdownConfig
     , SlotBadgeConfig
@@ -8,6 +9,7 @@ module Game.MultiplayerUI exposing
     , finnishConnectionLabels
     , viewCommentatorHeader
     , viewConnectionBanner
+    , viewConnectionBannerWithHints
     , viewCountdownOverlay
     , viewPlayerBadge
     , viewRoster
@@ -21,6 +23,7 @@ overlays, and the connection banner of resilient rooms.
 -}
 
 import Game.Multiplayer as Multiplayer exposing (Connection, ConnectionState(..), RemotePlayer, RoleChange(..), RoomState, RoomStatus(..))
+import Game.XboxHints as XboxHints
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -292,7 +295,26 @@ reconnecting or being taken over, or a change of host for a few seconds.
 Nothing while all is well.
 -}
 viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
-viewConnectionBanner cfg =
+viewConnectionBanner =
+    viewConnectionBannerWithHints Nothing
+
+
+{-| The controller buttons that press the banner's Continue solo and Leave
+(e.g. `{ continueSolo = BtnStart, leave = BtnView }`). The game maps those
+buttons itself; the banner only shows their glyphs.
+-}
+type alias ConnectionHints =
+    { continueSolo : XboxHints.Button
+    , leave : XboxHints.Button
+    }
+
+
+{-| `viewConnectionBanner` with controller glyphs beside its buttons while a
+gamepad is connected (`Just hints`), so a player on a controller can see
+which buttons answer it. `Nothing` is `viewConnectionBanner`.
+-}
+viewConnectionBannerWithHints : Maybe ConnectionHints -> ConnectionBannerConfig msg -> Html msg
+viewConnectionBannerWithHints hints cfg =
     let
         c =
             cfg.connection
@@ -319,32 +341,40 @@ viewConnectionBanner cfg =
         info =
             "bg-slate-950/90 border-sky-500/40 text-sky-100"
 
-        button_ label msg primary =
+        glyph pick =
+            case hints of
+                Just h ->
+                    [ XboxHints.badgeSmall (pick h) ]
+
+                Nothing ->
+                    []
+
+        button_ label msg primary pick =
             button
                 [ Attr.type_ "button"
                 , onClick msg
                 , Attr.class
                     (if primary then
-                        "px-3 py-1 rounded-xl bg-amber-400 hover:brightness-110 active:scale-95 text-slate-950 font-black cursor-pointer transition-all"
+                        "inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400 hover:brightness-110 active:scale-95 text-slate-950 font-black cursor-pointer transition-all"
 
                      else
-                        "px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-white/10 cursor-pointer transition-all"
+                        "inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-white/10 cursor-pointer transition-all"
                     )
                 ]
-                [ text label ]
+                (glyph pick ++ [ text label ])
     in
     case c.state of
         HostLost ->
             bar warning
                 [ span [] [ text (cfg.labels.hostLost ++ countdown) ]
-                , button_ cfg.labels.continueSolo cfg.onContinueSolo True
-                , button_ cfg.labels.leave cfg.onLeave False
+                , button_ cfg.labels.continueSolo cfg.onContinueSolo True .continueSolo
+                , button_ cfg.labels.leave cfg.onLeave False .leave
                 ]
 
         Migrating ->
             bar warning
                 [ span [] [ text cfg.labels.migrating ]
-                , button_ cfg.labels.leave cfg.onLeave False
+                , button_ cfg.labels.leave cfg.onLeave False .leave
                 ]
 
         Reconnecting ->

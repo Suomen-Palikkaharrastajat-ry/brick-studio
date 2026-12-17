@@ -52,33 +52,67 @@ of share.js (brick-city).
 import Game.Multiplayer as Multiplayer
 import Game.MultiplayerUI as MultiplayerUI
 import Game.Ports as GamePorts
+import Task
+import Time
 
 type Msg
     = ...
     | MultiplayerConnectionChanged Decode.Value
     | ContinueSolo
+    | GotNow Time.Posix
 
 -- model: connection : Multiplayer.Connection   (init: Multiplayer.emptyConnection)
---        nowMs : Float                         (an existing Time tick will do;
---                                               the banner counts down to deadlineMs)
+--        nowMs : Float                         (the banner counts down to deadlineMs)
 
 subscriptions model =
     Sub.batch
         [ ...
         , GamePorts.multiplayerConnectionChanged MultiplayerConnectionChanged
+          -- keep the countdown ticking while there is one
+        , if model.connection.deadlineMs /= Nothing then
+            Time.every 1000 GotNow
+
+          else
+            Sub.none
         ]
 
 update msg model =
     case msg of
         MultiplayerConnectionChanged value ->
             case Decode.decodeValue Multiplayer.decodeConnection value of
-                Ok connection -> ( { model | connection = connection }, Cmd.none )
-                Err _ -> ( model, Cmd.none )
+                Ok connection ->
+                    ( { model | connection = connection }
+                      -- a deadline appeared: read the clock now, not at the next tick,
+                      -- or the banner shows a wrong countdown for up to a second
+                    , if connection.deadlineMs /= Nothing && model.connection.deadlineMs == Nothing then
+                        Task.perform GotNow Time.now
+
+                      else
+                        Cmd.none
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none )
+
+        GotNow t ->
+            ( { model | nowMs = toFloat (Time.posixToMillis t) }, Cmd.none )
 
         ContinueSolo ->
-            -- Leave the room but stay on the race/sail page: the existing
-            -- `decodeRoomUpdate` -> Nothing handler already does that.
-            ( model, GamePorts.leaveMultiplayerRoom () )
+            -- Leave the room but stay on the race/sail page, playing alone:
+            --  * clear `#room=CODE` from the URL (a reload would rejoin it),
+            --  * set the game's play mode back to solo,
+            --  * the room-state handler (`decodeRoomUpdate` -> Nothing) then
+            --    clears the room; reset `connection` there too.
+            ( { model | playMode = Solo, connection = Multiplayer.emptyConnection }
+            , Cmd.batch
+                [ GamePorts.leaveMultiplayerRoom ()
+                , GamePorts.setUrlHash "" -- or the game's own solo hash (e.g. its build link)
+                ]
+            )
+
+        RoomUpdate Nothing ->
+            -- however the room ended (Leave, Continue solo, an error)
+            ( { model | room = Nothing, connection = Multiplayer.emptyConnection }, Cmd.none )
 ```
 
 `Connection` is separate from `RoomState`, which keeps its fields, so a
@@ -98,6 +132,10 @@ MultiplayerUI.viewConnectionBanner
 
 ```elm
 viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
+viewConnectionBannerWithHints : Maybe ConnectionHints -> ConnectionBannerConfig msg -> Html msg
+
+type alias ConnectionHints =
+    { continueSolo : XboxHints.Button, leave : XboxHints.Button }
 
 type alias ConnectionBannerConfig msg =
     { connection : Connection, nowMs : Float, labels : ConnectionLabels
@@ -109,6 +147,21 @@ type alias ConnectionLabels =
     , hostChanged : String -> String       -- new host's name
     , rejoinedAsPlayer : String -> String  -- new host's name
     , continueSolo : String, leave : String }
+```
+
+On a gamepad, use `viewConnectionBannerWithHints (Just { continueSolo =
+XboxHints.BtnStart, leave = XboxHints.BtnView }) config` while a controller
+is connected (`Nothing` is the plain banner); it shows the glyphs beside the
+buttons. The game maps the buttons itself: while `connection.state` is
+`HostLost` or `Migrating`, check them **before** the gameplay/menu mappings
+(Start would otherwise pause, View open a menu):
+
+```elm
+case ( model.connection.state, pressed ) of
+    ( Multiplayer.HostLost, Start ) -> update ContinueSolo model
+    ( Multiplayer.HostLost, View ) -> update LeaveRoom model
+    ( Multiplayer.Migrating, View ) -> update LeaveRoom model
+    _ -> gameplayGamepad pressed model
 ```
 
 It renders nothing while all is well. In the lobby,
