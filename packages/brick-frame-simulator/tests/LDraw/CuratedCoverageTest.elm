@@ -9,14 +9,15 @@ and false axle holes from drawing primitives.
 
 The reverse direction is checked too: every key of the table
 (Connectivity.knownCatalogKeys) is a curated part (visible, hidden or moved,
-as listed in LDraw.PartGeometryFacts) or a reasoned `legacyEntries` entry, and
-every entry's `part` field names its own key.
+as listed in LDraw.PartGeometryFacts), and every entry's `part` field names its
+own key. Old, moved and legacy names that are not curated are aliases
+(LDraw.MovedParts, see MovedPartsTest), not table keys.
 
 -}
 
 import Dict exposing (Dict)
 import Expect
-import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogKeys, knownCatalogPart)
+import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogEntry, knownCatalogKeys, knownCatalogPart)
 import LDraw.CuratedParts as CuratedParts
 import LDraw.PartGeometryFacts as Facts
 import Math.Vector3 as Vec3 exposing (vec3)
@@ -28,21 +29,6 @@ import Test exposing (Test, describe, test)
 allowList : Dict String String
 allowList =
     Dict.empty
-
-
-{-| Table keys that are not curated parts, with the reason they are kept:
-brick-catalog's legacy part names (not LDraw parts; generated into
-LDraw.CuratedParts) plus LDraw `~Moved to` names that P3 turns into aliases.
--}
-legacyEntries : Dict String String
-legacyEntries =
-    Dict.fromList
-        (CuratedParts.legacyNames
-            ++ [ ( "3794", "LDraw ~Moved to 3794a stub, not curated; becomes an alias in P3" )
-               , ( "3829", "LDraw ~Moved to 3829c01 stub, not curated; becomes an alias in P3" )
-               , ( "6014", "LDraw ~Moved to 6014a stub (6014a not curated); shares the 6014b rim entry; becomes an alias in P3" )
-               ]
-        )
 
 
 {-| Table keys whose entry's `part` field names another file (none left after
@@ -154,24 +140,19 @@ suite =
         , test "every table key resolves and is listed once" <|
             \_ ->
                 Expect.all
-                    [ \_ -> knownCatalogKeys |> List.filter (\key -> knownCatalogPart (key ++ ".dat") == Nothing) |> Expect.equal []
+                    [ \_ -> knownCatalogKeys |> List.filter (\key -> knownCatalogEntry key == Nothing) |> Expect.equal []
                     , \_ -> Expect.equal (List.length knownCatalogKeys) (Dict.size (Dict.fromList (List.map (\k -> ( k, () )) knownCatalogKeys)))
                     ]
                     ()
-        , test "every curated part with a table entry is listed in knownCatalogKeys" <|
+        , test "every curated part with its own table entry is listed in knownCatalogKeys" <|
             \_ ->
                 curatedKeys
-                    |> List.filter (\key -> knownCatalogPart (key ++ ".dat") /= Nothing && not (List.member key knownCatalogKeys))
+                    |> List.filter (\key -> knownCatalogEntry key /= Nothing && not (List.member key knownCatalogKeys))
                     |> Expect.equal []
-        , test "every table key is a curated part or a reasoned legacy entry" <|
+        , test "every table key is a curated part" <|
             \_ ->
                 knownCatalogKeys
-                    |> List.filter (\key -> not (List.member key curatedKeys) && not (Dict.member key legacyEntries))
-                    |> Expect.equal []
-        , test "every legacy entry is still a table key and still not curated" <|
-            \_ ->
-                Dict.keys legacyEntries
-                    |> List.filter (\key -> not (List.member key knownCatalogKeys) || List.member key curatedKeys)
+                    |> List.filter (\key -> not (List.member key curatedKeys))
                     |> Expect.equal []
         , test "every table entry's part field names its own key, beyond the known mismatches" <|
             \_ ->

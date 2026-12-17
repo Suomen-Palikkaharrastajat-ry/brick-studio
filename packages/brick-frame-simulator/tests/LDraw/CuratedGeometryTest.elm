@@ -4,7 +4,9 @@ module LDraw.CuratedGeometryTest exposing (allowList, mismatches, suite)
 real LDraw geometry of the curated parts, as measured into
 LDraw.PartGeometryFacts by `make part-geometry-facts`.
 
-Checks, per curated part with a table entry:
+Checks, per curated part with its own table entry (Connectivity.knownCatalogEntry;
+a moved stub that resolves through an LDraw.MovedParts alias is judged as its
+target):
 
   - studs: every stud primitive has a table stud at the same position with the
     same axis, and every table stud has a primitive
@@ -36,7 +38,7 @@ import Data
 import Dict exposing (Dict)
 import Expect
 import Gear.Types exposing (GearAxis(..))
-import LDraw.Connectivity exposing (ConnectionPoint, ConnectionType(..), PartConnectivity, knownCatalogPart)
+import LDraw.Connectivity exposing (ConnectionPoint, ConnectionType(..), PartConnectivity, knownCatalogEntry)
 import LDraw.KnownMismatches as KnownMismatches
 import LDraw.PartGeometryFacts as Facts exposing (Connector, ConnectorKind, PartFacts, Triple)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
@@ -52,13 +54,12 @@ allowList =
     Dict.fromList
         ([ ( ( "60601.dat", "box missing" ), "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
          , ( ( "60602.dat", "box missing" ), "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
-         , ( ( "32556.dat", "pin extra" ), "3L pin: the middle collar has no connect primitive but sits in a beam hole" )
          , ( ( "32556a.dat", "pin extra" ), "3L pin: the middle collar has no connect primitive but sits in a beam hole" )
          ]
             ++ List.map (\file -> ( ( file, "axle hole extra" ), "gear axle hole kept on the 20 LDU grid (hole ends at ±10 so axles seat from either face)" ))
-                [ "6589.dat", "4143.dat", "3649.dat", "32198.dat", "32198a.dat", "3650.dat", "3650b.dat", "3650c.dat" ]
+                [ "6589.dat", "4143.dat", "3649.dat", "32198a.dat", "3650b.dat", "3650c.dat" ]
             ++ List.map (\file -> ( ( file, "box differs" ), "clip, bar, hinge or ball envelope left out of the box (D8): drag collisions must not hit a held bar or a mated hinge" ))
-                [ "14417.dat", "14418.dat", "15712.dat", "2555.dat", "2335.dat", "2429.dat", "2430.dat", "30258.dat", "32828.dat", "4081b.dat", "4085.dat", "4085c.dat", "4275b.dat", "4276b.dat", "4315.dat", "44301a.dat", "44302a.dat", "44568.dat", "44570.dat", "48729a.dat", "61252.dat", "63868.dat" ]
+                [ "14417.dat", "14418.dat", "15712.dat", "2555.dat", "2335.dat", "2429.dat", "2430.dat", "30258.dat", "32828.dat", "4081b.dat", "4085c.dat", "4275b.dat", "4276b.dat", "4315.dat", "44301a.dat", "44302a.dat", "44568.dat", "44570.dat", "48729a.dat", "61252.dat", "63868.dat" ]
             ++ List.map (\file -> ( ( file, "box differs" ), "wheel pins left out of the box so a rim can seat on them" ))
                 [ "24326.dat", "4488.dat", "4600.dat" ]
             ++ [ ( ( "15712.dat", "clip count" ), "the clip has no clip primitive (drawn with plain cylinders)" )
@@ -128,7 +129,7 @@ suite =
             \_ ->
                 Dict.keys allowList
                     |> List.map Tuple.first
-                    |> List.filter (\file -> not (Dict.member file Facts.facts) || knownCatalogPart file == Nothing)
+                    |> List.filter (\file -> not (Dict.member file Facts.facts) || knownCatalogEntry file == Nothing)
                     |> Expect.equal []
         , test "every allow-listed (part, issue) still occurs (remove fixed ones)" <|
             \_ ->
@@ -173,7 +174,7 @@ allMismatches =
     Dict.values Facts.facts
         |> List.concatMap
             (\pf ->
-                case knownCatalogPart pf.file of
+                case knownCatalogEntry pf.file of
                     Just conn ->
                         partMismatches pf conn
                             |> List.map (\( issue, evidence ) -> { file = pf.file, issue = issue, evidence = evidence })

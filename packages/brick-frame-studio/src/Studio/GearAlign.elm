@@ -415,11 +415,12 @@ axleParts =
 
 
 {-| Axle parts: the cross axles, and any catalogued part with an axle male along
-its local X.
+its local X. Names are compared as `Connectivity.canonicalPart`s, so case,
+`\\` paths and moved names (LDraw.MovedParts) do not matter.
 -}
 isAxle : String -> Bool
 isAxle part =
-    List.member part axleParts
+    List.member (Connectivity.canonicalPart part ++ ".dat") axleParts
         || (Connectivity.knownCatalogPart part
                 |> Maybe.map (.connections >> List.any axleMaleAlongX)
                 |> Maybe.withDefault False

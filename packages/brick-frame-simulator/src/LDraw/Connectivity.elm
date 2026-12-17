@@ -10,6 +10,7 @@ module LDraw.Connectivity exposing
     , SnapPriority(..)
     , WorldConnectionPoint
     , alignedContactCount
+    , canonicalPart
     , checkCollisions
     , defaultSnapDistance
     , effectiveEnvelope
@@ -20,6 +21,7 @@ module LDraw.Connectivity exposing
     , isSnapColliding
     , isStudded
     , isUpright
+    , knownCatalogEntry
     , knownCatalogKeys
     , knownCatalogPart
     , makeAxle
@@ -55,6 +57,7 @@ joints.
 -}
 
 import Dict exposing (Dict)
+import LDraw.MovedParts as MovedParts
 import LDraw.Types exposing (LDrawLine(..), SubFileData)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
@@ -1832,11 +1835,11 @@ studOffset conn matrix =
     { x = offsetAlong Vec3.getX, z = offsetAlong Vec3.getZ }
 
 
-{-| Every key of `knownCatalogPart`'s table (lower-case part numbers without
+{-| Every key of `knownCatalogEntry`'s table (lower-case part numbers without
 ".dat"), in table order. Kept by hand next to the table: add a key here when
 you add an entry there. CuratedCoverageTest checks that each key resolves, that
-every curated part with an entry is listed, and that every key is curated or a
-reasoned legacy entry.
+every curated part with an entry is listed, and that every key is curated.
+Old, moved and legacy names are LDraw.MovedParts aliases, not keys.
 -}
 knownCatalogKeys : List String
 knownCatalogKeys =
@@ -1844,11 +1847,8 @@ knownCatalogKeys =
     , "3001"
     , "3002"
     , "3003"
-    , "3003b"
     , "3004"
-    , "3004b"
     , "3005"
-    , "3005b"
     , "3006"
     , "3007"
     , "3008"
@@ -1858,7 +1858,6 @@ knownCatalogKeys =
     , "3020"
     , "3021"
     , "3022"
-    , "3023"
     , "3023b"
     , "3024"
     , "3034"
@@ -1867,7 +1866,6 @@ knownCatalogKeys =
     , "3710"
     , "3623"
     , "3795"
-    , "3794"
     , "3794a"
     , "3794b"
     , "15573"
@@ -1875,11 +1873,9 @@ knownCatalogKeys =
     , "3031"
     , "3958"
     , "41539"
-    , "4073"
     , "6141"
     , "85861"
     , "32828"
-    , "3062"
     , "3062a"
     , "3062b"
     , "3700"
@@ -1905,10 +1901,8 @@ knownCatalogKeys =
     , "94925"
     , "32498"
     , "32072"
-    , "3648"
     , "3648b"
     , "3649"
-    , "32198"
     , "32198a"
     , "32269"
     , "6589"
@@ -1916,7 +1910,6 @@ knownCatalogKeys =
     , "4143"
     , "3650b"
     , "3650c"
-    , "3650"
     , "18938"
     , "4716"
     , "32905"
@@ -1934,13 +1927,10 @@ knownCatalogKeys =
     , "6587"
     , "3713"
     , "6590"
-    , "4265c"
-    , "32123"
     , "32123a"
     , "2780"
     , "3673"
     , "6558"
-    , "32556"
     , "32556a"
     , "43093"
     , "3749"
@@ -1951,7 +1941,6 @@ knownCatalogKeys =
     , "32125"
     , "99009"
     , "99010"
-    , "4085"
     , "4085c"
     , "30374"
     , "87087"
@@ -1969,26 +1958,21 @@ knownCatalogKeys =
     , "99207"
     , "44728"
     , "99206"
-    , "3070"
     , "3070a"
     , "3070b"
     , "98138"
     , "25269"
     , "24246"
     , "39739"
-    , "3069"
     , "3069a"
     , "3069b"
-    , "2412"
     , "2412a"
     , "2412b"
-    , "3068"
     , "3068a"
     , "3068b"
     , "2431"
     , "6636"
     , "87079"
-    , "3040"
     , "3040a"
     , "3040b"
     , "3039"
@@ -2001,12 +1985,10 @@ knownCatalogKeys =
     , "4624"
     , "3641"
     , "6014b"
-    , "6014"
     , "6015"
     , "56890"
     , "42610"
     , "50951"
-    , "50945"
     , "55982"
     , "55981"
     , "56891"
@@ -2020,7 +2002,6 @@ knownCatalogKeys =
     , "2352"
     , "3823"
     , "3829c01"
-    , "3829"
     , "3941"
     , "4032b"
     , "3811"
@@ -2156,15 +2137,59 @@ knownCatalogKeys =
     ]
 
 
-{-| Pre-defined connection layouts for common standard Lego parts.
+{-| A part name as a table key: lower-case, `\` as `/`, without "parts/" and
+".dat" ("Parts\\3001.DAT" -> "3001").
+-}
+partKey : String -> String
+partKey name =
+    String.toLower name
+        |> String.replace "\\" "/"
+        |> String.replace "parts/" ""
+        |> String.replace ".dat" ""
+
+
+{-| The current part a name stands for, as a key (lower-case, without ".dat"):
+an old or moved name (LDraw.MovedParts, generated from brick-catalog) becomes its
+final target, any other name its own key ("4265c.dat" -> "32123a",
+"3001.dat" -> "3001"). A moved name may still have its own table entry
+(`knownCatalogPart` prefers it), as 3040 does.
+-}
+canonicalPart : String -> String
+canonicalPart name =
+    let
+        key =
+            partKey name
+    in
+    Dict.get key MovedParts.aliases |> Maybe.withDefault key
+
+
+{-| Pre-defined connection layouts for common standard Lego parts: the table's
+own entry for the name, else the entry of the part it is an alias of
+(LDraw.MovedParts), with `part` naming the requested file ("4275.dat" gets
+4275b's layout as part "4275.dat").
 -}
 knownCatalogPart : String -> Maybe PartConnectivity
 knownCatalogPart name =
     let
-        clean =
-            String.toLower (String.replace ".dat" "" (String.replace "parts/" "" name))
+        key =
+            partKey name
     in
-    case clean of
+    case knownCatalogEntry key of
+        Just conn ->
+            Just conn
+
+        Nothing ->
+            Dict.get key MovedParts.aliases
+                |> Maybe.andThen knownCatalogEntry
+                |> Maybe.map (\conn -> { conn | part = key ++ ".dat" })
+
+
+{-| The table's own entry for a name, without following LDraw.MovedParts
+aliases. Use `knownCatalogPart`; this is for checks of the table itself.
+-}
+knownCatalogEntry : String -> Maybe PartConnectivity
+knownCatalogEntry name =
+    case partKey name of
         "60592" ->
             -- Window 1 x 2 x 2 without sill: 2 x 1 studs on top, 2 bricks (48 LDU) tall,
             -- with the underside anti-studs that seat it on the studs below
@@ -2182,22 +2207,13 @@ knownCatalogPart name =
             -- Brick 2 x 2
             Just (makeBrick 2 2 24 "3003.dat")
 
-        "3003b" ->
-            Just (makeBrick 2 2 24 "3003b.dat")
-
         "3004" ->
             -- Brick 1 x 2
             Just (makeBrick 2 1 24 "3004.dat")
 
-        "3004b" ->
-            Just (makeBrick 2 1 24 "3004b.dat")
-
         "3005" ->
             -- Brick 1 x 1
             Just (makeBrick 1 1 24 "3005.dat")
-
-        "3005b" ->
-            Just (makeBrick 1 1 24 "3005b.dat")
 
         "3006" ->
             -- Brick 2 x 10
@@ -2235,10 +2251,6 @@ knownCatalogPart name =
             -- Plate 2 x 2
             Just (makeBrick 2 2 8 "3022.dat")
 
-        "3023" ->
-            -- Plate 1 x 2
-            Just (makeBrick 2 1 8 "3023.dat")
-
         "3023b" ->
             Just (makeBrick 2 1 8 "3023b.dat")
 
@@ -2270,10 +2282,6 @@ knownCatalogPart name =
             -- Plate 2 x 6
             Just (makeBrick 6 2 8 "3795.dat")
 
-        "3794" ->
-            -- LDraw "~Moved to 3794a" (alias in P3); same geometry as 3794a/3794b
-            Just (jumperPlate1x2WithPost "3794.dat")
-
         "3794a" ->
             Just (jumperPlate1x2WithPost "3794a.dat")
 
@@ -2298,10 +2306,6 @@ knownCatalogPart name =
             -- Plate 8 x 8
             Just (makeBrick 8 8 8 "41539.dat")
 
-        "4073" ->
-            -- Plate 1 x 1 Round
-            Just (makeBrick 1 1 8 "4073.dat")
-
         "6141" ->
             -- Plate 1 x 1 Round
             Just (makeBrick 1 1 8 "6141.dat")
@@ -2313,10 +2317,6 @@ knownCatalogPart name =
         "32828" ->
             -- Plate 1 x 1 Round with Horizontal 3.2 Shaft / Bar 1L with Hollow Stud
             Just (withConnections [ barAt 20 (vec3 24 2 0) (vec3 1 0 0) ] (makeBrick 1 1 8 "32828.dat"))
-
-        "3062" ->
-            -- Brick 1 x 1 Round
-            Just (makeBrick 1 1 24 "3062.dat")
 
         "3062a" ->
             -- Brick 1 x 1 Round
@@ -2521,21 +2521,6 @@ knownCatalogPart name =
             -- at the knob radius like other gears' pitch-radius boxes.
             Just (makeGear 22.0 20.0 "32072.dat")
 
-        "3648" ->
-            let
-                base =
-                    makeGear 30.0 20.0 "3648.dat"
-
-                pinHoles =
-                    makeGearPinHoles 10
-                        [ ( 10, 10 )
-                        , ( -10, 10 )
-                        , ( -10, -10 )
-                        , ( 10, -10 )
-                        ]
-            in
-            Just { base | connections = base.connections ++ pinHoles }
-
         "3648b" ->
             let
                 base =
@@ -2586,10 +2571,6 @@ knownCatalogPart name =
             in
             Just { base | connections = base.connections ++ extraHoles ++ pinHoles }
 
-        "32198" ->
-            -- Bevel gear 20: body z −7..3
-            Just (makeGearSpan 25.0 { zMin = -7, zMax = 3 } { zMin = -7, zMax = 3 } "32198.dat")
-
         "32198a" ->
             -- Bevel gear 20: body z −7..3
             Just (makeGearSpan 25.0 { zMin = -7, zMax = 3 } { zMin = -7, zMax = 3 } "32198a.dat")
@@ -2615,10 +2596,6 @@ knownCatalogPart name =
         "3650c" ->
             -- Gear 24 crown: hub z −8..12
             Just (makeGearSpan 30.0 { zMin = -8, zMax = 12 } { zMin = -8, zMax = 12 } "3650c.dat")
-
-        "3650" ->
-            -- Gear 24 crown: hub z −8..12
-            Just (makeGearSpan 30.0 { zMin = -8, zMax = 12 } { zMin = -8, zMax = 12 } "3650.dat")
 
         "18938" ->
             -- Technic turntable 60 top: six one-sided pin holes along X in the two
@@ -2730,12 +2707,6 @@ knownCatalogPart name =
         "6590" ->
             Just (makeGear 9.0 20.0 "6590.dat")
 
-        "4265c" ->
-            Just (makeGear 9.0 10.0 "4265c.dat")
-
-        "32123" ->
-            Just (makeGear 9.0 10.0 "32123.dat")
-
         "32123a" ->
             Just (makeGear 9.0 10.0 "32123a.dat")
 
@@ -2750,10 +2721,6 @@ knownCatalogPart name =
         "6558" ->
             -- Technic Pin 3L with Friction Ridges
             Just (makeTechnicPin 15.0 True "6558.dat")
-
-        "32556" ->
-            -- Technic Pin 3L without Friction
-            Just (makeTechnicPin 15.0 False "32556.dat")
 
         "32556a" ->
             Just (makeTechnicPin 15.0 False "32556a.dat")
@@ -2977,9 +2944,6 @@ knownCatalogPart name =
                     [ boxOf -35 -29 -35 35 10 35 ]
                 }
 
-        "4085" ->
-            Just (makeClipPlate "4085.dat")
-
         "4085c" ->
             Just (makeClipPlate "4085c.dat")
 
@@ -3130,9 +3094,6 @@ knownCatalogPart name =
                 , boundingBoxes = [ { min = vec3 -20 -4 -10, max = vec3 20 16 30 } ]
                 }
 
-        "3070" ->
-            Just (makeTile 1 1 "3070.dat")
-
         "3070a" ->
             Just (makeTile 1 1 "3070a.dat")
 
@@ -3160,9 +3121,6 @@ knownCatalogPart name =
             in
             Just { t | boundingBoxes = [ boxOf -13 0 -10.1 10.1 8 13 ] }
 
-        "3069" ->
-            Just (makeTile 2 1 "3069.dat")
-
         "3069a" ->
             Just (makeTile 2 1 "3069a.dat")
 
@@ -3170,18 +3128,12 @@ knownCatalogPart name =
             -- Tile 1 x 2 with Groove
             Just (makeTile 2 1 "3069b.dat")
 
-        "2412" ->
-            Just (makeTile 2 1 "2412.dat")
-
         "2412a" ->
             Just (makeTile 2 1 "2412a.dat")
 
         "2412b" ->
             -- Tile 1 x 2 Grille with Groove
             Just (makeTile 2 1 "2412b.dat")
-
-        "3068" ->
-            Just (makeTile 2 2 "3068.dat")
 
         "3068a" ->
             Just (makeTile 2 2 "3068a.dat")
@@ -3201,10 +3153,6 @@ knownCatalogPart name =
         "87079" ->
             -- Tile 2 x 4 with Groove
             Just (makeTile 4 2 "87079.dat")
-
-        "3040" ->
-            -- Slope Brick 45 2 x 1
-            Just (makeSlope 1 2 24 "3040.dat")
 
         "3040a" ->
             Just (makeSlope 1 2 24 "3040a.dat")
@@ -3282,10 +3230,6 @@ knownCatalogPart name =
         "6014b" ->
             Just (rim6014 "6014b.dat")
 
-        "6014" ->
-            -- LDraw "~Moved to 6014a" (alias in P3); kept on the 6014b rim
-            Just (rim6014 "6014.dat")
-
         "6015" ->
             Just (makeTire 28.0 25.0 13.0 27.0 "6015.dat")
 
@@ -3298,10 +3242,6 @@ knownCatalogPart name =
 
         "50951" ->
             Just (makeTire 16.0 19.0 14.0 27.0 "50951.dat")
-
-        "50945" ->
-            -- LDraw part alias of 50951 (same geometry)
-            Just (makeTire 16.0 19.0 14.0 27.0 "50945.dat")
 
         "55982" ->
             -- Axle hole z 0..20
@@ -3472,10 +3412,6 @@ knownCatalogPart name =
 
         "3829c01" ->
             Just (steeringStand "3829c01.dat")
-
-        "3829" ->
-            -- LDraw "~Moved to 3829c01" (alias in P3)
-            Just (steeringStand "3829.dat")
 
         -- ── Microscale, slopes and inverted slopes ─────────────────────
         -- Measured from the LDraw part files (kulits tree). New entries keep a
@@ -4424,7 +4360,7 @@ chain5Links partName bottom =
         )
 
 
-{-| Car steering stand and wheel (3829c01, legacy name 3829): a 1 x 2 base whose
+{-| Car steering stand and wheel (3829c01; 3829 is an alias): a 1 x 2 base whose
 stud3 post sits at (0, 8, 0), so only the two end cells take a stud.
 -}
 steeringStand : String -> PartConnectivity
@@ -5250,7 +5186,7 @@ wheelRim radius zMin zMax tireDiameter holes partName =
     }
 
 
-{-| Wheel rim 12 x 11 (6014b, and the legacy name 6014): r13, z -20..8, with a
+{-| Wheel rim 12 x 11 (6014b; 6014 is an alias): r13, z -20..8, with a
 wheel-pin hole (`wpinhol2`) centred at z 4.25, 7.5 LDU long.
 -}
 rim6014 : String -> PartConnectivity
