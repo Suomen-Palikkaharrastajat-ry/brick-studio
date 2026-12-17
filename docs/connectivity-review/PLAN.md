@@ -1,0 +1,237 @@
+# Connection-points review — consolidated implementation plan
+
+Branch `conn-review` in worktree `/workspace/brick-family/brick-studio-conn` (base: brick-studio `a0484b9`, review tool at `bdcc96b`).
+Inputs: `mismatches.md` (chunk 0 baseline: 176 geometry rows over 111 parts, 21 name-list rows, 11 missing table entries) and the chunk reports in this directory.
+This plan replaces the "fix" columns of those reports wherever they disagree (see "Resolved conflicts").
+
+Conventions used below: "Conn" = `packages/brick-frame-simulator/src/LDraw/Connectivity.elm`; "KM" = `packages/brick-frame-simulator/tests/LDraw/KnownMismatches.elm`; "CGT" = `.../tests/LDraw/CuratedGeometryTest.elm`; "CCT" = `.../tests/LDraw/CuratedCoverageTest.elm`; "PNL" = `packages/brick-frame-studio/tests/Studio/PartNameListsTest.elm`; "gen" = `scripts/generate-part-geometry-facts.mjs`. Line numbers are at `bdcc96b` and drift; search by key.
+
+---
+
+## 0. Decisions needed from a human (before the phase that needs them)
+
+| # | question | default if no answer | needed by |
+|---|---|---|---|
+| D1 | Remove the unverifiable legacy table entries **3003b, 3004b, 3005b, 50945**? (no LDraw file in the catalog; 50945 is a clone of 50951; `Sails/Ingest.elm:420` lists 3005b/3004b) | keep them, listed in a `legacyAliases` allow-list with reason "not in LDraw library; kept for old saves"; no removal | P1 (allow-list), P2b/P6 (removal) |
+| D2 | Curate (add to brick-catalog `data/curated-parts.json`) **94925** (gear 16T reinforced), **32498** (gear 36T double bevel), **32072** (knob wheel)? Curating makes them checkable; 32072 meshing at 90° also needs a `Gear.Detect` flag. | keep table-only, legacy allow-list; no catalog change | P2b (catalog is a separate repo) |
+| D3 | **60601/60602** window glass are hidden in the catalog but used by brick-sails (`plotPartCategories`, starter islands `harbour-a/b`, `hub-a`, `Scenery.elm:324`). Unhide in the catalog, or drop them from sails? | unhide in brick-catalog (they render; decor without connections, already allow-listed in CGT) | P6b |
+| D4 | **4790** Ship's Wheel "with Unslotted Pin": is its r6 shaft (Y 22..40) a male pin that plugs into a pin hole (chunk 5 proposal, medium confidence), or a bar/axle? | add the entry with `TechnicPinMale { length = 18, friction = False }` at (0,31,0) and mark it "medium confidence" in a comment; verify visually in studio | P2b |
+| D5 | **Turntable 3679 on 3680**: is the 4 LDU offset right (base point (0,0,0) n(0,-1,0), top point (0,4,0) n(0,1,0))? Needs a look in the studio with both mated. | implement as proposed, add a mated-pose test that asserts the top's underside rests on the base's top; human confirms visually | P4 |
+| D6 | Model **hollow studs as bar holders** (`BarHole { diameter = 4 }` pairing with `BarFemale`)? Affects 4589, 59900, 3747b, 13547, 24201, 3062b, 85861, 43888… | not now; tool reports bores as `HollowStudBore` (P1) and they are not judged | after P4 (optional) |
+| D7 | **4315** roof holder: add `HingeStyle RoofHolder` (mate 4213 is not curated)? Same for **61485** `TurntableBase Flat4x4` (top not curated) | no point for 4315 or 61485 (drop their wrong pairs only); add `TurntableTop Technic60` to 18938 although 18939 is not curated (harmless) | P4 |
+| D8 | Should drag collisions (studio + Health) include **clip/bar envelopes**? Reports keep them out so held bars do not collide. | keep out; allow-list those box rows with reason | P1 |
+| D9 | Merge `conn-review` into brick-studio `main` (and push) before the app phases. | required before P6; ask before merging/pushing | end of P5 |
+| D10 | City: for imported untabled parts with no loaded geometry, **reject** or **warn** in `validateDocument`/`Ingest.validateElement`? | warn and use a 1x1 box only when the geometry is unknown | P6c |
+
+---
+
+## 1. Resolved conflicts between reports
+
+1. **18938 (Turntable 60 Top) appears in chunks 3 and 4.** Use chunk 3's hole encoding: per hole three `TechnicPinFemale { length = 18 }` points (centre + entrance on each side), the same triple pattern as `makeTechnicBrick` (Conn ~4447). Six holes at (±41,-20,{-20,0,20}) along X; box `boxOf -77 -30 -77 77 10 77`. Chunk 4's `TurntableTop Technic60` point at (0,0,0) is added later, in P4 (needs the new type). Holes/box in P2a; turntable point in P4. `Data.gearParts` 18938 holes are generated from `src/Lib.hs:165` (`turntableOffsets 40 0`) — fix in the generator, not by hand (P5).
+2. **Ball sizes.** Chunk 1-2 asked for "a sized ball type"; chunk 4 designed it. Adopt chunk 4: `type BallSize = Joint8 | Towball | Constraction`, `BallMale BallSize | BallSocketFemale BallSize`, `canConnect` requires equal sizes. Checked: 92013 is "Brick 2 x 2 with Ball Socket **Type 3**" (the towball socket), 14417/14418 are Joint-8, 6628/2736 towballs, 53585/60176 Constraction. So 92013 = `Towball` (not Joint8 as chunk 1-2 feared). No ball/socket point is added to 92013/2736/6628/53585/60176 before the sized type exists (P4), otherwise 6628 would pair with 14418. Exception: 14418's existing socket point is only moved (P2b), as it is already present. Note: brick-racer `Racer/Analyze.elm:1729/1732` pattern-matches `BallMale`/`BallSocketFemale` and breaks when it picks up P4 (fixed in P6a).
+3. **axlehol8 / axleho10 classification.** LDraw headers checked: `axlehol8` = "Technic Axle Perimeter", `axleho10` = "Technic Axle Base Surface" (both axle *bodies*), `axleho12` = "Technic Axle Sleeve", a `!HELP` "cyli substitution next to technic axle prims" (filler, used by 32209/32235). The generator's rule is right: a coaxial axle-profile segment is male iff it contains `axleend*`, `axlehol8` or `axleho10`; other members (`axlehol2`, `axlehol9`, …) take the segment's class. Chunk 5-6's proposed `isAxleHoleFile` (excludes only `axlehol8`) is wrong. Decision: fallback classifies `axlehol8`/`axleho10` as axle-body markers, `axleho12` as neutral (neither), and decides male/female **per coaxial segment** like the generator; ideally the classification is generated from the generator's `PRIMITIVES` table into an Elm module so they cannot drift (P5). `axleho12` becomes neutral in the generator too (P1).
+4. **Health.elm:376 Technic exclusion vs axle holes on studded parts.** `studRuled = (isStudded || hasAntiStud) && not (hasTechnicPoints conn)`: any Technic point turns off the Misaligned stud check, which is why chunk 1-2 left the vertical axle holes out of 2489, 3941, 4032b, 4589, 59900, 92013. Keeping the exclusion for Technic bricks (horizontal pin holes; legitimately placed off the stud grid when pinned) but not for vertical holes resolves both: replace `hasTechnicPoints` with `hasOffAxisTechnicPoints` = any Technic point whose normal is **not** parallel to the stud axis (|n·(0,1,0)| < 0.9), and in `isMisaligned` also skip parts that are `technicJoined` to a neighbour (a cone on an axle may sit off-grid). Then add the `TechnicAxleFemale` points. Done in P2a (small Health change first, then table). P5's stud-grid unification must use the same predicate.
+5. **99009/99010 boxes and the turntable exemption.** Health already exempts 99009↔99010 (`isTurntablePair`, Health ~985), so the 99010 box fix (`boxOf -35 -29 -35 35 10 35`) goes in P2a; P4 replaces the name pair with `rotationalJoined`, which must keep exempting it (test).
+6. **Bar candidates.** Chunk 0 rows for 3040, 3040b, 3747b, 4589, 59900, 4019, 99009, 4022, 4079 are tool false positives (stud3/stud3a posts, hollow-stud bores, lightening holes, buffers). Fix the tool (P1), not the table. Real-but-unmodelled ones (4624 wheel-pin hole, 3829c01 steering stem, 4000 ladder rails) get reasoned allow-list rows.
+7. **Gear and axle boxes.** Gear XY boxes stay at the pitch radius (GearSnap places at pitch-radius sums; tooth-tip boxes would collide meshing neighbours): change the tool to compare against `pitchRadius ± 1.5` (P1). Axle boxes are a real bug: widen `makeAxle` to ±6 (P2a); Health's `technicJoined` already exempts axle-in-hole overlaps.
+8. **3794a/3794b.** Use chunk 1-2's explicit entry (anti-studs at (±10,8,0), no (0,8,0) post spot), keep `makeJumperPlate1x2` for 15573 (chunk 4 found 15573 OK). Legacy 3794 gets the same as 3794b (via alias, P3).
+9. **44568/44570 anti-studs** (chunk 4): fix the anti-stud rows in P2b; hinge points in P4.
+10. **Ownership of shared rows.** Chunk 5 rows for 3957a, 2335, 4000, 3742, 32607, 3633, 2489, 30258, 3823, 2352 are handled where chunks 1/4 put them; listed once below.
+11. **allowList shape.** CGT's `allowList` skips a whole part. Every "by design" decision in the reports is per (part, issue); P1 changes it to `Dict ( String, String ) String` keyed by (part, issue) with a reason, so by-design rows leave KM without hiding other issues on the same part.
+12. **Moved-name lists vs alias map.** Several fixes (Joint, Health, racer, GearAlign, racer weight table "3040") just need hidden names normalised: done once by `LDraw.MovedParts.canonicalPart` (P3) instead of patching each list.
+
+---
+
+## 2. Phase overview
+
+| phase | scope | repo / branch | runs after | parallel? |
+|---|---|---|---|---|
+| P1 | Review-tool improvements; per-issue allow-list; reverse coverage + key tests | brick-studio-conn `conn-review` | — | no |
+| P2a | Health stud-rule tweak; table fixes chunks 1–3 (bricks, slopes, Technic) | conn-review | P1 | no |
+| P2b | Table fixes + new entries chunks 4 (non-rotational), 5, 6 | conn-review | P2a | no |
+| P3 | `LDraw.MovedParts` alias map + `canonicalPart` | conn-review | P2b | no |
+| P4 | Rotational connection types (hinge/turntable/ball), Joint + Health rewrite | conn-review | P3 | no |
+| P5 | Studio consumer fixes (collision, stud grid, Components/Meshes/GearAlign, bounds, fallback classifier, Data.gearParts, Game.DropPlacement) | conn-review | P4 | no |
+| — | **Merge conn-review → brick-studio main (D9)** | brick-studio | P5 | — |
+| P6a–P6d | Downstream apps: P6a racer, P6b sails, P6c city, P6d play (vendor bump + fixes) | each app repo | merge | yes, 2 at a time |
+
+All brick-studio phases end with, in `/workspace/brick-family/brick-studio-conn`:
+`devenv shell -- make check`, `devenv shell -- make elm-test`, `devenv shell -- make test-lib`, `devenv shell -- make js-test` (cabal test can't run offline — skip it, but run `make generate` only if P5 changes `src/Lib.hs`; see P5 risks), plus `make check-part-geometry-facts` after any generator change. Each phase is one commit (or a few) on `conn-review` using the `commit` skill. Each phase updates `mismatches.md`'s Summary counts (or regenerates the report) so the next agent starts from truth.
+
+KM is self-checking: a row whose problem disappears fails the test until removed, so "acceptance" below = the listed rows are deleted from KM/PNL/CCT, no new rows appear, and all four make targets are green.
+
+---
+
+## P1 — Review-tool improvements (make the baseline trustworthy)
+
+**Scope** (no change to Conn tables):
+- `gen` (`scripts/generate-part-geometry-facts.mjs`), regenerate `tests/LDraw/PartGeometryFacts.elm` (`make part-geometry-facts`, catalog at `../brick-catalog/dist`, check it is fresh vs `data/curated-parts.json` first):
+  1. Bar candidates: drop r4 cylinders coaxial with `stud3`/`stud3a` posts and inside `stud2a`/`stud2s`/`stud2s2` bores (emit a `HollowStudBore` fact instead, not judged); drop r4 cylinders inside gear/turntable bodies (lightening holes) and inside wheel-pin holes.
+  2. `confricrib*` = friction marker on the adjacent pin end, not a pin end of its own.
+  3. Merge `peghole`/`connhole`/`connhol3` + coaxial r6 raw cylinders into one hole; merge axle segments with gaps < 4 LDU (32062 notched shaft).
+  4. `axleho12` neutral (filler); keep `axlehol8`/`axleho10` = body markers.
+  5. Stud protrusion: add 4 LDU along each stud's own axis (side studs on 6587, 4274, 89678), not only "above upward studs".
+- CGT:
+  6. Hole/axle extent tolerance 1.5 LDU (= `boxTolerance`) (clears 32905 axle-hole extra).
+  7. Anti-stud "not next to a tube": skip 1-wide parts (bbox extent ≤ 21 on X or Z) except the rule "anti-stud on a stud3 post spot is wrong" (must still catch 3794a/3794b); a `stud4` tube accepts its 4 surrounding cells even without top studs (4022); partial tubes (`1-4`/`2-4`/`1-8`/`3-16stud4`) don't require neighbour cells on the cut side.
+  8. Gears (parts in `Data.gearParts`): XY box radius compared to `pitchRadius ± 1.5`; Z compared as now.
+  9. `allowList : Dict ( String, String ) String` keyed by (part file, issue) with reason; keep the "allow-listed parts are curated and have a table entry" test.
+  10. New test: every table entry's `part` field equals its key + ".dat" (will catch 32123, 32123a, 3829 → baseline them in a small `KnownKeyMismatches` list until P2a/P2b fix them).
+- CCT: reverse coverage test — every `knownCatalogPart` key is curated, a hidden/moved stub, or in `legacyAliases` with a reason (3003b, 3004b, 3005b, 50945, 32072, 32498, 94925, 3794, 3829, 6014 pending D1/D2). Needs a way to enumerate keys: add `Connectivity.knownCatalogKeys : List String` (generated or hand-kept next to the `case`; add a test that each key resolves).
+- Optional (stretch, skip if it balloons): raw-polygon underside detector (rim polygons at one Y with inner ±6 opening: 11477, 50950, 61678, 6005, 13547, 4286). If skipped, those parts stay "manually verified" (chunk 1-2) and P2 fixes them by hand.
+
+**Allow-list (reasoned, per issue) moved out of KM in this phase** (rows that are by design, not fixed later):
+- axle-hole extra kept on the 20 LDU grid: 6589, 4143, 3649 (outer holes ±7.8), 32198, 32198a, 3650, 3650b, 3650c.
+- pin extra: 32556, 32556a ("3L pin middle collar has no connect primitive but sits in a beam hole").
+- box, clip/bar/hinge/ball envelope excluded (D8): 14417, 14418, 15712, 2555, 2335, 2429, 2430, 30258, 32828, 4081b, 4085, 4085c, 4275b, 4276b, 4315, 44301a, 44302a, 44568, 44570, 61252, 63868.
+- clip/bar count: 15712, 2555, 4081b (clip ring ends), 3711, 4000 bar; 4081b stud missing (ring ends).
+- wheel pins left out of the box so a rim can seat: 24326, 4488, 4600 boxes.
+- bar candidate, unmodelled: 4624 (wheel-pin hole), 3829c01 (steering stem), 4079 (if still reported after item 1).
+- Do **not** allow-list anything that P2–P4 fixes (e.g. 92338-f1/f2 clip count — keep in KM until P2b decides; 2430 pin missing — P4).
+
+**Acceptance — KM rows that must disappear (tool-cleared):** bar count 3040, 3040b, 3747b, 4589, 59900, 4019, 99009, 4022, 4079 (or allow-listed); anti-stud not next to a tube 93273 (0,0,±30), 4286, 4022; 89678 pin friction differs; 32062 axle missing; 32905 axle hole extra; 99010 pin hole extra; the 17 gear XY box rows where only XY differed (3647 10928 11955 4019 69778 3648 3648b 3649 32269 32270 4716 32905 + bevel/crown) — 32198/32198a/3650* box rows remain with Z-only evidence for P2a; 6587/4274/89678 side-stud box residue (remaining evidence must equal the P2a fix). Plus all rows in the allow-list block above. The new key test and reverse-coverage test pass with their explicit baselines. Expected: KM shrinks from 176 to roughly 90–100 rows; record the number.
+
+**Risks:** stale `../brick-catalog/dist` → facts change for unrelated reasons (run `npm run build` there first, offline-safe with existing `raw/`); over-broad bar filtering hiding real bars (check 15712/2555 still produce their candidate before allow-listing); the 1-wide skip must not mask 3794a/b.
+
+---
+
+## P2a — Health stud-rule tweak + table fixes, chunks 1–3
+
+**Scope:**
+- `packages/brick-frame-studio/src/Studio/Health.elm`: `studRuled` uses `hasOffAxisTechnicPoints` (conflict 4); `isMisaligned` skips items `technicJoined` to any neighbour. Tests: rotated Technic brick still exempt; 2x2 round brick 3941 off-grid on a plate → Misaligned; cone 4589 on an axle off-grid → not Misaligned.
+- Conn, chunk 1-2 (exact code in `chunk1-2-bricks-slopes.md` (a)):
+  - 3006 → `makeBrick 10 2 24`, comment "Brick 2 x 10".
+  - 3794a/3794b explicit entries (anti-studs (±10,8,0) only); 15573 unchanged.
+  - 4740 anti-studs grid2x2At 8 + centre; 15068, 93273, 11477 anti-stud rows at the recess heights given; 50950 add (0,16,20); 61678 add (0,16,10); 6005 comment "verified against geometry".
+  - Boxes: 92013 (+ socket housing box), 39739, 33291.
+  - Vertical `TechnicAxleFemale` points: 2489 (0,34,0) len 4, 3941 (0,10,0) len 20, 4032b (0,2,0) len 4, 4589 (0,15,0) len 6, 59900 (0,13,0) len 10, 92013 (0,8,0) len 16 — triple-point or single point per the convention used by existing vertical axle holes (check an existing entry, e.g. 3713/bushes, and follow it).
+  - New entries 41769a, 41770a, 13547 (code in chunk 1-2 (b)); remove them from the CCT pending allow-list. Optional centre anti-stud (0,8,0) on 14769, 18674 only if the facts confirm.
+- Conn, chunk 3 (code in `chunk3-technic.md` (a)):
+  - `makeAxle` box ±6; 87083, 55013 stop boxes; 6587 box; 32235 drop round-end points (|x| ≥ 170); 32449 thin liftarm; 32009 bent liftarm (slot unmodelled, comment); 4274 (`friction = False`, pin at (-10,0,0), box -20..4); 89678 (friction True, box); 11214 box; 32054 (bush end = axle hole); 32123/32123a `part` fields + `makeGear 9.0 10.0`; 32125 studs/anti-studs/box; 18938 six holes (triple pattern) + box (conflict 1); 99009 box; 99010 box; 32198/32198a, 3650/3650b/3650c `makeGearSpan` Z spans.
+- Consumers that break with these data changes (must move here, not P5):
+  - `packages/brick-frame-simulation/src/Simulation/Meshes.elm`: `isFrictionShaft` → `hasPinShaft` (any `TechnicPinMale` in `knownCatalogPart`), so SimulationTest ~1147 (4274 in 3648b) still passes after 4274 friction = False; `hasAxleShaft` from the table (`isAxleMale`), default True.
+  - Tests: ConnectivityTest ~519 (4274) and the following 89678 test; ConnectivityTest ~1239 (18938 hole counts); any Health/Core test that counted 3006 studs.
+- Remove 32123/32123a from the P1 key-mismatch baseline.
+
+**Acceptance — rows that disappear:** chunk 1, all 14 (3006 ×5, 33291, 3794a, 3794b, 3941, 39739, 4032b, 92013 ×2, 2489); chunk 2: 15068, 4740, 93273 anti-stud missing, 4589/59900 axle hole missing; CCT pending 13547/41769a/41770a — and their new facts rows (13547 bar candidate, 41769a/41770a anti-stud) must be handled by P1's tool rules or fixed, not baselined. Chunk 3: all remaining chunk-3 KM rows (target from `chunk3-technic.md` (c): "all 72 chunk 3 rows leave the baseline" = P1 tool/allow-list part + this table part).
+
+**Risks:** widened axle boxes or 4274's mirrored box changing studio snap/collision tests (Core/Workspace tests in brick-frame-studio; Health overlap with technicJoined exempts, verify); 18938 hole changes vs `Data.gearParts` (generated, still old until P5 — make sure no test asserts they agree; if one does, baseline it with a P5 pointer); Health tweak changing Misaligned results in studio-app tests and racer/sails StarterBases tests later (P6). 13547 anti-stud/box choices are from manual polygon reading — double-check against the bundle.
+
+---
+
+## P2b — Table fixes + new entries, chunks 4 (non-rotational), 5, 6
+
+**Scope (Conn; code in `chunk4-snot-hinges.md` (a)/(b) and `chunk5-6-vehicle-fallback.md` (a)/(b)):**
+- Chunk 4 non-rotational: 14418 socket moved to (30,4,0) n(1,0,0) t(0,1,0) (existing unsized type); 60176 `TechnicAxleFemale` (0,0,20) along Y (socket point waits for P4); 44568 anti-studs only x = ±10; 44570 anti-studs only z ∈ {-30,-10}; 92338-f1/f2 chain end studs (0,0,0)/(0,0,100) and anti-studs (0,8,0)/(0,8,100); new entries 30104k01, 30104k02, 48729a (verify 30104k01 ring Y extent first); remove those three from the CCT pending allow-list.
+- Chunk 5: `makeTire` thickness + explicit `boreR` (3641, 6015, 56890, 50951, 44309, 56891 with r46 and Z -28..17); `spanZ` helper; rims 4624, 6014b/6014 (shared `rim6014 name`), 42610, 55982, 55981, 56145 (delete its 6 phantom pin holes); 1846, 50745 rewrites; 2423 drop (0,8,-60); 3829c01 drop (0,8,0) post; 4079 second box Z → 25; new entries 2417, 3470, 3471, 4790 (D4), 64644, 125c01; remove all 6 chunk-5 rows from the CCT pending allow-list.
+- Chunk 6: 3829 entry `part = "3829.dat"` and no (0,8,0) post; 3794 same as 3794b (until P3 can alias it); D1/D2 outcomes (remove entries or keep in `legacyAliases`). If D1 = remove 3004b/3005b, brick-sails `Sails/Ingest.elm:420` is updated in P6b.
+- Tests: wheel/tyre pairing tests (diameter keys unchanged; verify ConnectivityTest wheel cases), any test using 56145 pin holes.
+
+**Acceptance — rows that disappear:** 14418 (socket position check only if CGT compares positions — otherwise add a ConnectivityTest asserting it); 60176 axle hole missing; 44568/44570 not-next-to-tube; 92338-f1/f2 stud missing ×2 (+ clip count: allow-list "hollow-stud clips on chain ends" if still reported); chunk 5: 1846 ×2, 2423, 3641, 3829c01 anti-stud, 42610, 44309, 4624 box, 50745 ×4, 50951, 55981, 55982 ×2, 56145 ×2, 56890, 56891, 6014b ×3, 6015, 4079 box; CCT pending list empty. PNL rows unchanged (P4). Remaining KM rows after P2b should be only P4 items (hinge clip-count rows 4275b/4276b/44301a/44302a/44568/44570, 2430 pin missing, 18938 none) — list any others in mismatches.md with an owner.
+
+**Risks:** tyre/rim box changes alter brick-racer `StarterBasesTest` (`synthesizePartLines`/`unionConnBoxes`; 56891 r37 → r46) and sails tests after the P6 bump — record expected deltas in the commit message; new 2417/3470/3471 entries make sails `LegalConnectionsTest` start validating tilted/stacked scenery (P6b); 125c01 boxes are approximate (studs exact) — note in comment.
+
+---
+
+## P3 — `LDraw.MovedParts` alias map + `canonicalPart`
+
+**Scope:**
+- `scripts/generate-curated-parts.mjs`: also emit `packages/brick-frame-simulator/src/LDraw/MovedParts.elm` (src, not tests) from `movedTo` in `../brick-catalog/data/curated-parts.json`: `aliases : Dict String String`, chains followed (4265c → 32123 → 32123a). Current pairs: 3023→3023b, 3040→3040b, 3070→3070a, 3069→3069b, 3068→3068b, 3648→3648b, 3062→3062b, 32198→32198a, 32556→32556a, 3650→3650c, 4073→6141, 4085→4085c, 4185→4185a, 4265c→32123a, 32123→32123a, 4275→4275b, 4276→4276b, 44301→44301a, 44302→44302a, 2412→2412a, 48729→48729a, 41769→41769a, 41770→41770a. Extend `make curated-parts` / `make check-curated-parts` to regenerate/check it (skips when the catalog is absent, like CuratedParts).
+- Hand-maintained extra aliases for non-catalog legacy names (`legacyAliases` from P1): 3794 → 3794b, 6014 → 6014b, 3829 → 3829c01 (only where geometry is identical; 3040 keeps its own entry because it has tubes).
+- `canonicalPart : String -> String` (normalise case, `\`→`/`, strip `.dat`, follow alias). `knownCatalogPart` tries the name, then the alias, and returns `part = requested name`. Delete table entries that become pure duplicates of their target (e.g. the 3794/6014/3829 copies) only if the reverse-coverage test still passes.
+- No consumer rewrites yet except trivial ones that only needed hidden-name normalisation: `Studio/GearAlign.elm` axle lookup via canonical name.
+- Tests: MovedPartsTest (chain following, every alias target is curated + tabled, `knownCatalogPart "4275.dat"` = 4275b data with `part = "4275.dat"`); PNL rule "any fallback list ⊂ visible curated ∪ untabled extras ∪ aliases".
+
+**Acceptance:** P1 reverse-coverage baseline shrinks to D1/D2 legacy entries only; PNL rows for hidden names do not disappear yet (Joint lists are deleted in P4) — no PNL row may be added. `make check-curated-parts` green.
+
+**Risks:** knownCatalogPart returning alias data for names whose geometry really differs (curated `movedTo` says they are the same part; spot-check 3040/3040b, 3062/3062b, 3069/3069b); generator run needs `../brick-catalog` present (it is in the workspace).
+
+---
+
+## P4 — Rotational connection types; Joint and Health rewrite
+
+**Scope (design in `chunk4-snot-hinges.md` (c), adopted as is with conflict 2):**
+- Conn: `HingeStyle = FingerHinge | ClickHinge | SwivelHinge | BrickHinge` (+ `RoofHolder` only if D7 says so), `TurntableSize = Plate2x2 | Technic28 | Technic60`, `BallSize = Joint8 | Towball | Constraction`; `ConnectionType` gains `HingeMale/HingeFemale HingeStyle`, `TurntableTop/TurntableBase TurntableSize`, payload on `BallMale/BallSocketFemale`. `canConnect` requires equal style/size; `isBidirectionalAxis` for hinges/turntables; `connectionPairBias -3`; `isRotational`, `rotationalJoins` (positions ≤ 1 LDU, |n·n| > 0.9 for hinges/turntables).
+- Table points: 4275b/4276b Finger at (30,4,0) axis Z; 44301a/44302a Click at (30,2,0) axis Z; 44568 two Click male (±20,2,-20) axis X; 44570 two Click female (±20,2,30) axis X; 2429/2430 Swivel (0,4,0) axis Y; 3937/3938 Brick (0,10,0) axis X; 3680/3679 Plate2x2 (D5); 99009/99010 Technic28; 18938 Technic60 top; balls: 14417 Joint8 male (0,4,-20), 14418 Joint8 socket, 2736 Towball (-12,0,0), 6628 Towball (-10,0,0), 92013 Towball socket ≈(40,10,0) (measure from `s\92013s01` first), 53585 Constraction ball (0,0,0), 60176 Constraction socket ≈(0,0,-17) (measure).
+- gen + CGT: hinge facts (`clh*`, `h1`/`h2`, `connect2` in Hinge-category parts → swivel pin) compared with Hinge points (presence + pivot axis), so the clip-count rows for hinges become hinge rows and then clear; ball/socket compare by size.
+- `packages/brick-frame-simulator/src/Gear/Joint.elm`: `detectJointsBetween` from `knownCatalogPart (canonicalPart name)` + `rotationalJoins`; hinges/turntables → `RevoluteJoint` (axis = world normal; Click snaps 22.5°, limits ±π for Click/Finger, none for Swivel/turntables); balls → `SphericalJoint`; pins: `TechnicPinMale` with `TechnicPinFemale`, axis from the normal. Delete `hingeParts`, `turntableParts`, `ballSocketParts`, `pinParts`, `is*Pair`, bare-name duplicates; keep `isHingePart`/`isTurntablePart` as derived wrappers (racer uses equivalents). Workspace (~3617) unchanged.
+- `Studio/Health.elm`: replace `isTurntablePair`/`turntableJoined` with `rotationalJoined` (drops 61485↔60481/60481a; keeps 99009↔99010, 3679↔3680, 3937↔3938, adds balls and hinges).
+- Studio: `Core.isCompatible` picks the new types up via `canConnect`; `Studio.SideSnap` adds horizontal-axis hinge points to its side filter; `Simulation.arePointsRigidlyConnected` returns True for rotational pairs (rigid at the current angle) with a comment + test.
+- PNL: drop the four `Gear.Joint.*` entries from `lists`.
+
+**Acceptance:** all 21 PNL rows gone; KM: clip count for 4275b, 4276b, 44301a, 44302a, 44568, 44570 (6) and 2430 pin missing gone; no KM rows left that are owned by chunks 1–5 except allow-listed ones. New tests: 4275b+4276b mated (origins 60 apart on X) and 44568+44570 (≈50 apart on Z) produce a revolute joint with the right axis; 14417+14418 and 6628+92013 snap; 6628 does **not** pair with 14418; Health exempts each mated pair; 3679 on 3680 rest-height test (D5).
+
+**Risks:** the payload change on `BallMale`/`BallSocketFemale` breaks every pattern match — inside brick-studio only Conn and CGT, but brick-racer `Racer/Analyze.elm:1729` breaks on the next vendor bump (P6a). New snap candidates can change studio snapping priorities (bias −3 like axles) — run studio-app tests. Measured socket centres (92013, 60176) must come from the bundles, not the report's "≈".
+
+---
+
+## P5 — Studio consumer fixes
+
+**Scope (from `chunk7-studio-consumers.md`, `chunk3-technic.md` (b), `chunk5-6-vehicle-fallback.md` (c)):**
+1. **All-box collision:** `Core.effectiveBoxOf` (~3572), `partLocalBox` (~2150), Workspace ~2318/2391/4191/4395 collide against every box (`concatMap` in `isSnapColliding`/`checkCollisions`); keep the first-box rest-height rule. Test: Health and studio agree on 3641, 32526, 15070, 4079, 4022 multi-box overlaps.
+2. **Stud-grid unification:** `Core.restudDelta` (~1772), `Workspace.latticeMovesFor` (~4670) and Health use one predicate `Connectivity.isStudRuled conn matrix` = `(isStudded || hasAntiStud) && not hasOffAxisTechnicPoints && isUpright` (conflict 4). Test: rotated 3069b not flagged; tiles/3680/3937/54200 restudded.
+3. **Components/Meshes/GearAlign from the table:** `Gear/Components.elm` `defaultSpecs` derived from `knownCatalogPart` (AxleLike if `TechnicAxleMale` or `TechnicPinMale`, Beam if only female; 18654 → Beam), case-insensitive via `canonicalPart`, `worldAxis = vec3 1 0 0`; `Simulation/Meshes.elm` `isAxleHoleReference` drops "axleend"/"axle.dat", `extractCatalogConnectors` first and mesh only when it returns []; `Studio/GearAlign.elm` delete `axleParts` (~412), `isAxle` via `axleMaleAlongX`. Tests: Components covers every `TechnicAxleMale` part; Meshes never treats axle-male as a hole.
+4. **`Data.gearParts` holes:** in `src/Lib.hs` set 18938 holes = [] (or the real X-axis holes if GearSnap/Meshes need them) and 99009/99010 holes to their real Z/Y orientation or []; check GearSnap/Meshes users first; `devenv shell -- make generate`. If `make generate` cannot build offline, stop and leave this item for a networked session (do not hand-edit Data.elm).
+5. **Bounds unification:** move Health's `geometryBox`/`geometryPoints` into Conn as `geometryBounds : (String -> Maybe (List LDrawLine)) -> List LDrawLine -> Maybe BoundingBox3D` (stud tops at −4); `extractPartConnectivity` uses it before `inferBounds`; `Health.rawBoxesOf` calls `extractPartConnectivity`. Test: untabled 3747, 4865 and moved stubs get the same box in Health and Core.
+6. **Fallback classifier + extraction** (Conn ~1392–1530): rules from chunk 5-6 with conflict 3 applied (axle body markers `axlehol8`/`axleho10`, `axleho12` neutral, per-segment male/female); delete the `String.contains "bar"` branch; partial tubes `n-nstud4*`, `stud18a`, `stud23d`, `stud2s`, `stud2s2`, `tube`/`studtube*` as anti-studs with their own anchors; `wpinhol*`/`connhol3`/`beamhol2` holes; `confricrib*` not pins; dedupe same-type points within 0.5 LDU. Extraction bugs: always run `extractRecursive` (1846 loses stug-1x2 studs); normalise `\`→`/` like `Health.normaliseName`; check recursion depth 4 suffices for curated parts. Preferably generate `LDraw.PrimitiveClass` from gen's `PRIMITIVES` table. New test: fallback-vs-facts — for every curated part, fallback extraction (ignoring the table) agrees with PartGeometryFacts on studs/anti-studs/holes within the same tolerances, with its own small baseline.
+7. **Small items:** `solveSnap…WithPriority` (~746) latched path uses `accessibleTargetPoints`; delete dead bare-name lists; `Simulation.arePointsRigidlyConnected` comment for axle-in-pinhole (intended).
+8. **`Game.DropPlacement`** in `packages/brick-frame-game/src/Game/DropPlacement.elm`: shared drop placement (localInfo/worldPoints/worldBox/studSpot/restOn + clips) built on `extractPartConnectivity` with a `PartCache` resolver, matching `Studio.Core` snapping; tests in brick-frame-game. Apps switch to it in P6. (If P5 is too large for one agent, split here: P5a = items 1–5 + 7, P5b = items 6 + 8.)
+
+**Acceptance:** no KM/PNL rows change (P5 is consumer-only) except the new fallback-vs-facts baseline, which must be smaller than the chunk-6 classifier table; all new tests above pass. Update `mismatches.md` to say chunk 6/7 items are done.
+
+**Risks:** all-box collision can reject drops the studio used to accept (check studio-app tests and existing saves in tests); stud-rule unification changes Misaligned/restud behaviour visible to users; geometryBounds needs loaded geometry — callers without a cache must keep `inferBounds`.
+
+### Merge point (D9)
+After P5: merge `conn-review` into brick-studio `main` (fast-forward or merge commit, ask first), run `devenv shell -- make test` there (cabal test may need network). The app phases bump `vendor/brick-studio` to that main sha.
+
+---
+
+## P6 — Downstream apps (one agent per repo, at most two at a time)
+
+Each: in the app, `git -C vendor/brick-studio fetch /workspace/brick-family/brick-studio && git -C vendor/brick-studio checkout <main sha>`, update nested `vendor/master-builder` (AGENTS.md §5.3 Option B), then `devenv shell -- make test` (check + elm-test + js-test) and `make build`; commit on a branch in the app repo.
+
+**P6a — brick-racer** (`/workspace/brick-family/brick-racer`):
+- Fix `Racer/Analyze.elm:1729/1732` for `BallMale BallSize`/`BallSocketFemale BallSize`.
+- `isHingePart`/`isTurntablePart` (~2976): `knownCatalogPart (canonicalPart id)` + `isRotational`; small fallback only for untabled 6134, 3830, 3831, 60470, 60471, 73983, 48452, 48168; test list ⊂ table ∪ aliases ∪ that fallback.
+- `knownWheelOrExtraWeight` (~3000/3066): add "3040b" (keep "3040"), canonical ids for turntables.
+- `isOffGrid` (~2012): exempt untabled rims/tyres/clips/bars/hinges (or rely on new entries 48729a, 4790).
+- `attached` boxOnly (~1688): ≤1 LDU geometry adjacency (or warn) for untabled parts.
+- `Racer/Editor.elm`: switch to `Game.DropPlacement`.
+- Tests: re-baseline `StarterBasesTest` (rim/tyre boxes, 56891 r46); palette-vs-CuratedParts visibility test (EditorTest:56); all starter parts tabled.
+
+**P6b — brick-sails** (`/workspace/brick-family/brick-sails`):
+- `Sails/Editor.elm` `plotPartCategories` (~247–272): 3023 → 3023b; 60601/60602 per D3 (also `starters/islands/{harbour-a,harbour-b,hub-a}.ldr`, `Scenery.elm:324`).
+- `Sails/Ingest.elm:420`: drop 3005b/3004b if D1 removed them.
+- `Sails/Editor.elm`: switch to `Game.DropPlacement` (keep sails clips).
+- `tests/LegalConnectionsTest.elm`: assert every flattened part is tabled (allow-list), stop skipping `rawBoxesOf []`; now-validated tilted 2417 (`Scenery.elm:339,341`) and stacked 3470 (`IslandDecor.elm:415–420`) → allow-list as decor or fix placement. StarterHullsTest re-baseline. Palette visibility tests (EditorTest:57, PlotBuildTest:212).
+
+**P6c — brick-city** (`/workspace/brick-family/brick-city`):
+- `City/Bounds.elm` `placementLeafBounds` (~400–415): untabled → geometry bounds from `PartCache` (`Connectivity.geometryBounds`), per D10 otherwise; `validateDocument`/`Ingest.validateElement` respect 8x8 lot / 32-plate height for 2417, 3470/3471, 41769a/41770a, 30104k*, 125c01.
+- `City/Editor.elm`: switch to `Game.DropPlacement`.
+- Tests: BoundsTest:179 palette visibility; Templates/Ingest presets all tabled.
+
+**P6d — brick-play** (`/workspace/brick-family/brick-play`; vendor is uninitialized and pinned at e07d530 — initialise per AGENTS.md §3 first; the bump crosses many brick-studio commits, expect unrelated fallout):
+- `tests/TechnicTest.elm` ~100: generate the hidden-name list from `MovedParts`/CuratedParts instead of 25 hard-coded names (now 28); FreeTest:408 palette visibility.
+- Verify play's live broadcast / kits still decode (no connectivity code of its own).
+
+Optional: **brick-frame** (vendor at 3d3604d) bump only if it consumes Connectivity; not required by this review.
+
+**Acceptance per app:** `make test` and `make build` green; no test skips untabled parts silently; commit on an app branch (push/PR only on request).
+
+**Risks:** P4's type change and P5's collision/stud-rule changes surface as many small test deltas in racer/sails starters — each must be explained, not blindly re-baselined; brick-play's large vendor jump.
+
+---
+
+## 3. Baseline accounting (where every chunk-0 row goes)
+
+| source | rows | P1 tool | P1 allow-list | P2a | P2b | P4 |
+|---|---|---|---|---|---|---|
+| chunk 1 | 14 | — | — | 14 | — | — |
+| chunk 2 | 12 | 3040, 3040b, 3747b, 4589 bar, 59900 bar, 4286, 93273 (not next to tube) | — | 15068, 4740, 93273 missing, 4589/59900 axle | — | — |
+| chunk 3 | 72 | gear XY boxes, 89678 friction, 32062, 32905, 4019/99009 bars, 99010 pin extra, side-stud residue | axle-hole extra (8), 32556/32556a | all remaining | — | — |
+| chunk 4 | 45 | — | clip/bar/hinge envelope boxes, 4081b, 3711, 4000, 2555/15712 | 18938 ×3 | 60176, 92338-f1/f2, 44568/44570 tube | hinge clip counts ×6, 2430 pin |
+| chunk 5 | 33 | 4022 ×2 | 24326/4488/4600 boxes, 4624/3829c01/4079 bars | — | all remaining | — |
+| name lists | 21 | — | — | — | — | 21 |
+| coverage | 11 | — | — | 13547, 41769a, 41770a | 8 others | — |
+
+Phase agents should re-derive this from the live KM file rather than trust the table: a row may move between columns if a tool rule turns out not to clear it.
