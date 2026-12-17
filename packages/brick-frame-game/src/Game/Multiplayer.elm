@@ -270,27 +270,47 @@ seatConnected connection slot =
         |> Maybe.withDefault True
 
 
-{-| JSON decoder for `multiplayerConnectionChanged`.
+{-| JSON decoder for `multiplayerConnectionChanged`. A missing or `null`
+field takes its default (and unknown `state`/`change` strings read as
+`NotConnected`/`NoChange`), but a field of the wrong type fails the decode,
+so the game keeps its last connection rather than silently resetting it.
 -}
 decodeConnection : Decoder Connection
 decodeConnection =
     Decode.map8 Connection
-        (optionalField "roomId" Decode.string "")
-        (optionalField "state" (Decode.map connectionStateFromString Decode.string) NotConnected)
-        (optionalField "hostSlot" Decode.int 1)
-        (optionalField "hostName" Decode.string "")
-        (optionalField "deadlineMs" (Decode.nullable Decode.float) Nothing)
-        (optionalField "seats" (Decode.list decodeSeat) [])
-        (optionalField "change" (Decode.map roleChangeFromString Decode.string) NoChange)
-        (optionalField "changeName" Decode.string "")
+        (fieldOr "roomId" Decode.string "")
+        (fieldOr "state" (Decode.map connectionStateFromString Decode.string) NotConnected)
+        (fieldOr "hostSlot" Decode.int 1)
+        (fieldOr "hostName" Decode.string "")
+        (fieldOr "deadlineMs" (Decode.map Just Decode.float) Nothing)
+        (fieldOr "seats" (Decode.list decodeSeat) [])
+        (fieldOr "change" (Decode.map roleChangeFromString Decode.string) NoChange)
+        (fieldOr "changeName" Decode.string "")
 
 
 decodeSeat : Decoder Seat
 decodeSeat =
     Decode.map3 Seat
         (Decode.field "slot" Decode.int)
-        (optionalField "name" Decode.string "")
-        (optionalField "connected" Decode.bool True)
+        (fieldOr "name" Decode.string "")
+        (fieldOr "connected" Decode.bool True)
+
+
+{-| A field that may be missing or `null` (then `fallback`), but must decode
+when present: unlike `optionalField`, a mistyped value is an error.
+-}
+fieldOr : String -> Decoder a -> a -> Decoder a
+fieldOr name decoder fallback =
+    Decode.maybe (Decode.field name Decode.value)
+        |> Decode.andThen
+            (\present ->
+                case present of
+                    Nothing ->
+                        Decode.succeed fallback
+
+                    Just _ ->
+                        Decode.field name (Decode.oneOf [ Decode.null fallback, decoder ])
+            )
 
 
 connectionStateFromString : String -> ConnectionState

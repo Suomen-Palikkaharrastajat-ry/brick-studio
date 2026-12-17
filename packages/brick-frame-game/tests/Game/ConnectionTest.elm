@@ -74,6 +74,21 @@ suite =
             \_ ->
                 Decode.decodeString Multiplayer.decodeConnection "{}"
                     |> Expect.equal (Ok Multiplayer.emptyConnection)
+        , test "a mistyped field fails the decode; null takes the default" <|
+            \_ ->
+                let
+                    decode =
+                        Decode.decodeString Multiplayer.decodeConnection
+                in
+                Expect.all
+                    [ \_ -> decode """{"hostSlot":"2"}""" |> Result.toMaybe |> Expect.equal Nothing
+                    , \_ -> decode """{"seats":[{"slot":1,"connected":"no"}]}""" |> Result.toMaybe |> Expect.equal Nothing
+                    , \_ -> decode """{"deadlineMs":"soon"}""" |> Result.toMaybe |> Expect.equal Nothing
+                    , \_ -> decode """{"hostSlot":null,"roomId":null,"seats":null}""" |> Expect.equal (Ok Multiplayer.emptyConnection)
+                    , \_ -> decode """{"state":"weird","change":"odd"}""" |> Expect.equal (Ok Multiplayer.emptyConnection)
+                    , \_ -> decode """{"seats":[{"slot":2,"name":null}]}""" |> Result.map .seats |> Expect.equal (Ok [ { slot = 2, name = "", connected = True } ])
+                    ]
+                    ()
         , test "the banner and the connection port build" <|
             \_ ->
                 let
