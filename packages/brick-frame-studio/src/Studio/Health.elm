@@ -16,8 +16,9 @@ and supports, but are never moved.
 
 `check` reports:
 
-  - `Misaligned` — a studded part (one with stud points and no Technic points
-    off the stud axis) that connects to nothing (by studs or Technic points) and
+  - `Misaligned` — a stud-ruled part (`Connectivity.isStudRuled`: stud or
+    anti-stud points, no Technic points off the stud axis, upright; the rule the
+    studio restuds by) that connects to nothing (by studs or Technic points) and
     is not where studs put it. Either it rests on
     the ground with its origin off the stud lattice (`Connectivity.studOffset`),
     or it sits on studs below (a stud of another part at its anti-stud height,
@@ -25,15 +26,16 @@ and supports, but are never moved.
     `coincideTolerance` (0.5 LDU) of a stud of another part, so intentional
     offsets such as a jumper plate's are healthy. A part with nothing under it is
     not reported: Tidy up never drops a floating part.
-  - `Overlapping` — two parts whose effective boxes (the geometry bounds without
-    stud protrusions) intersect by more than `overlapTolerance` (1 LDU). Touching
+  - `Overlapping` — two parts whose effective boxes (every box of
+    `Connectivity.collisionBoxes`, stud protrusions trimmed: the boxes the
+    studio's drags collide with) intersect by more than `overlapTolerance` (1 LDU). Touching
     faces do not count. A Technic axle or pin is not an overlap with the part it
     connects to (`technicJoined`), so an axle through a gear is fine. Meshing
     gears (`gearsMeshing`) are likewise exempt so pitch-circle tooth
     intersections do not flag legitimate gear trains.
 
 Boxes come from the catalog for catalog parts, otherwise from the part's loaded
-geometry. A part whose geometry is not loaded yet is left out of the check until
+geometry (`Connectivity.geometryBounds`, as in the studio). A part whose geometry is not loaded yet is left out of the check until
 it arrives.
 
 `plan` returns one `Fix` per part to move, in id order, from its document matrix
@@ -109,7 +111,6 @@ type alias Item =
     , studs : List ( Vec3, Vec3 )
     , antis : List ( Vec3, Vec3 )
     , glued : Bool
-    , studRuled : Bool
     }
 
 
@@ -155,13 +156,6 @@ latticeStep =
 footprintMargin : Float
 footprintMargin =
     10.0
-
-
-{-| Deepest sub-file nesting read when measuring a part's geometry.
--}
-maxDepth : Int
-maxDepth =
-    6
 
 
 {-| The issues in a document: misaligned parts and overlapping pairs.
@@ -342,21 +336,21 @@ items cache doc glued =
                             Nothing
 
                         else
-                            Just (itemOf cache glued placement.id placement.part placement.matrix rawList)
+                            Just (itemOf cache glued placement.id placement.part placement.matrix)
 
                     Nothing ->
                         Nothing
             )
 
 
-itemOf : PartCache -> Set Int -> Int -> String -> Mat4 -> List Box -> Item
-itemOf cache glued id part matrix rawBoxes =
+itemOf : PartCache -> Set Int -> Int -> String -> Mat4 -> Item
+itemOf cache glued id part matrix =
     let
         conn =
             Connectivity.extractPartConnectivity part (linesOf cache)
 
         effectiveBoxes =
-            List.map (\raw -> Connectivity.effectiveEnvelope raw conn.connections) rawBoxes
+            Connectivity.collisionBoxes conn
 
         envelopeBox =
             DragPlane.unionBox (List.concatMap (\b -> [ b.min, b.max ]) effectiveBoxes)
@@ -373,8 +367,6 @@ itemOf cache glued id part matrix rawBoxes =
         , studs = []
         , antis = []
         , glued = Set.member id glued
-        , studRuled =
-            (Connectivity.isStudded conn || hasAntiStudPoints conn) && not (hasOffAxisTechnicPoints conn)
         }
 
 
@@ -401,7 +393,10 @@ withMatrix =
     placeItem
 
 
-{-| A part's raw boxes: the catalog's for a catalog part, else its loaded geometry.
+{-| A part's raw boxes: the catalog's for a catalog part, else the bounds of its
+loaded geometry (`Connectivity.geometryBounds`, the box
+`Connectivity.extractPartConnectivity` gives the studio for it), else none:
+the part is left out of the check until its geometry arrives.
 -}
 rawBoxesOf : PartCache -> String -> List Box
 rawBoxesOf cache file =
@@ -410,50 +405,10 @@ rawBoxesOf cache file =
             catalog.boundingBoxes
 
         Nothing ->
-            case geometryBox cache file of
-                Just box ->
-                    [ box ]
-
-                Nothing ->
-                    []
-
-
-{-| The bounds of a part's loaded geometry, with its sub-files (studs included).
--}
-geometryBox : PartCache -> String -> Maybe Box
-geometryBox cache file =
-    linesOf cache file
-        |> Maybe.andThen (\lines -> DragPlane.unionBox (geometryPoints cache 0 Mat4.identity lines []))
-
-
-geometryPoints : PartCache -> Int -> Mat4 -> List LDrawLine -> List Vec3 -> List Vec3
-geometryPoints cache depth matrix lines acc =
-    if depth > maxDepth then
-        acc
-
-    else
-        List.foldl
-            (\line points ->
-                case line of
-                    Triangle t ->
-                        List.map (Mat4.transform matrix) [ t.p1, t.p2, t.p3 ] ++ points
-
-                    Quad q ->
-                        List.map (Mat4.transform matrix) [ q.p1, q.p2, q.p3, q.p4 ] ++ points
-
-                    SubFileRef sub ->
-                        case linesOf cache sub.file of
-                            Just subLines ->
-                                geometryPoints cache (depth + 1) (Mat4.mul matrix sub.transform) subLines points
-
-                            Nothing ->
-                                points
-
-                    _ ->
-                        points
-            )
-            acc
-            lines
+            linesOf cache file
+                |> Maybe.andThen (Connectivity.geometryBounds (linesOf cache))
+                |> Maybe.map List.singleton
+                |> Maybe.withDefault []
 
 
 linesOf : PartCache -> String -> Maybe (List LDrawLine)
@@ -469,24 +424,6 @@ linesOf cache name =
 normaliseName : String -> String
 normaliseName name =
     String.toLower (String.replace "\\" "/" name)
-
-
-hasAntiStudPoints : PartConnectivity -> Bool
-hasAntiStudPoints conn =
-    List.any (\point -> point.connType == AntiStud) conn.connections
-
-
-{-| Whether the part has a Technic point whose axis is not the stud axis, such
-as a Technic brick's horizontal pin holes: those parts are legitimately pinned
-off the stud grid, so the stud rule does not judge them. A vertical axle hole
-(2 x 2 round brick 3941, cone 4589) runs along the stud axis and keeps the part
-under the stud rule.
--}
-hasOffAxisTechnicPoints : PartConnectivity -> Bool
-hasOffAxisTechnicPoints conn =
-    List.any
-        (\point -> isTechnicType point.connType && abs (Vec3.getY point.normal) < 0.9)
-        conn.connections
 
 
 isTechnicType : ConnectionType -> Bool
@@ -661,8 +598,7 @@ inFootprint box point =
 
 isMisaligned : Item -> List Item -> Bool
 isMisaligned item others =
-    (item.studRuled
-        && Connectivity.isUpright item.conn item.matrix
+    (Connectivity.isStudRuled item.conn item.matrix
         && not (connects item others)
         && not (List.any (technicJoined item) others)
         && (if restsOnGround item then

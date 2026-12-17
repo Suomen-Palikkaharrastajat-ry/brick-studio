@@ -1754,9 +1754,11 @@ rotateSelectionBy axis angle model =
 
 
 {-| The X/Z move that puts a turned selection back on the stud lattice (see
-`DragPlane.snapTo`). It is worked out for the first studded part of `ids` (in
-id order) and applies to the whole selection, so a group moves rigidly. Nothing
-when fine mode is on, no part is studded, or the selection is already aligned.
+`DragPlane.snapTo`). It is worked out for the first stud-ruled part of `ids`
+(in id order; `Connectivity.isStudRuled`, the rule Health judges by: studs or
+anti-studs, no Technic point off the stud axis, upright) and applies to the
+whole selection, so a group moves rigidly. Nothing when fine mode is on, no
+part is stud-ruled, or the selection is already aligned.
 -}
 restudDelta : Model -> Document -> List Int -> Maybe Vec3
 restudDelta model doc ids =
@@ -1772,7 +1774,7 @@ restudDelta model doc ids =
                         conn =
                             Connectivity.extractPartConnectivity p.part (resolvedLines model)
                     in
-                    if Connectivity.isStudded conn && Connectivity.isUpright conn p.matrix then
+                    if Connectivity.isStudRuled conn p.matrix then
                         Just ( conn, p )
 
                     else
@@ -2147,12 +2149,7 @@ partLocalBox resolveLines part model =
                 conn =
                     Connectivity.extractPartConnectivity part resolveLines
             in
-            case conn.boundingBoxes of
-                box :: _ ->
-                    Connectivity.effectiveEnvelope box conn.connections
-
-                [] ->
-                    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
+            Connectivity.restBox conn
 
 
 {-| Slide the camera onto the selection (`Viewport.pivotOn`), for an explicit
@@ -3569,22 +3566,14 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     Document.mainPlacements gizmoMovedDoc
                         |> List.filter (\p -> not (List.member p.id drag.ids))
 
-                effectiveBoxOf placement =
-                    let
-                        pConn =
-                            Connectivity.extractPartConnectivity placement.part resolveLines
-
-                        rawBox =
-                            List.head pConn.boundingBoxes
-                                |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-                    in
-                    Connectivity.effectiveEnvelope rawBox pConn.connections
+                connOf placement =
+                    Connectivity.extractPartConnectivity placement.part resolveLines
 
                 sceneBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
                 draggedOrigBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) originalPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) originalPlacements
 
                 isValidSnap snap =
                     if model.collisionMode == Connectivity.CollisionOff then
@@ -3597,7 +3586,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                 let
                     draggedGizmoBoxes =
                         originalPlacements
-                            |> List.map (\p -> ( p.id, Mat4.mul deltaMat p.matrix, effectiveBoxOf p ))
+                            |> List.concatMap (\p -> Connectivity.placementBoxes p.id (Mat4.mul deltaMat p.matrix) (connOf p))
 
                     collidingPairs =
                         Connectivity.checkCollisions 0.5 draggedGizmoBoxes sceneBoxes
@@ -3840,7 +3829,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                         let
                             draggedGizmoBoxes =
                                 originalPlacements
-                                    |> List.map (\p -> ( p.id, Mat4.mul deltaMat p.matrix, effectiveBoxOf p ))
+                                    |> List.concatMap (\p -> Connectivity.placementBoxes p.id (Mat4.mul deltaMat p.matrix) (connOf p))
 
                             collidingPairs =
                                 Connectivity.checkCollisions 0.5 draggedGizmoBoxes sceneBoxes

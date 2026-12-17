@@ -2377,6 +2377,22 @@ latticeSuite =
                     |> firstPosition
                     |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getY p), round (Vec3.getZ p) ))
                     |> Expect.equal (Just ( 10, -24, 20 ))
+        , test "a 1×2 tile (anti-studs only) turned 90° is re-snapped like a brick" <|
+            \_ ->
+                loadedParts [ ( "3069b.dat", vec3 0 -8 10 ) ]
+                    |> selectAllPlacements
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 10, 20 ))
+        , test "a Technic brick (pin holes off the stud axis) turned 90° is not re-snapped, as Health does not judge it" <|
+            \_ ->
+                loadedParts [ ( "3700.dat", vec3 0 -24 10 ) ]
+                    |> selectAllPlacements
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 0, 10 ))
         , test "a turn in fine mode is not re-snapped" <|
             \_ ->
                 loadedParts [ ( "3004.dat", vec3 0 -24 10 ) ]

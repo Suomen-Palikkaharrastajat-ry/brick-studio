@@ -2314,12 +2314,8 @@ placeArmedPart part ( x, y ) model =
             conn =
                 Connectivity.extractPartConnectivity part.file resolveLines
 
-            rawBox =
-                List.head conn.boundingBoxes
-                    |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-
             box =
-                Connectivity.effectiveEnvelope rawBox conn.connections
+                Connectivity.restBox conn
 
             bottomExtent =
                 case model.viewport.instancedScene |> Maybe.andThen (\s -> Dict.get part.file s.parts) of
@@ -2382,29 +2378,18 @@ placeArmedPart part ( x, y ) model =
                     otherPlacements =
                         Document.placementsOf model.context.activeSubmodel model.document
 
-                    effectiveBoxOf placement =
-                        let
-                            pConn =
-                                Connectivity.extractPartConnectivity placement.part resolveLines
-
-                            pRawBox =
-                                List.head pConn.boundingBoxes
-                                    |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-                        in
-                        Connectivity.effectiveEnvelope pRawBox pConn.connections
+                    connOf placement =
+                        Connectivity.extractPartConnectivity placement.part resolveLines
 
                     sceneBoxes =
-                        List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
-
-                    newPartBox =
-                        box
+                        List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
                     isValidSnap snap =
                         if model.collisionMode == Connectivity.CollisionOff then
                             True
 
                         else
-                            not (Connectivity.isSnapColliding 0.5 0 surfaceMatrix [ ( 0, surfaceMatrix, newPartBox ) ] sceneBoxes snap)
+                            not (Connectivity.isSnapColliding 0.5 0 surfaceMatrix (Connectivity.placementBoxes 0 surfaceMatrix conn) sceneBoxes snap)
 
                     targetWorldPoints =
                         otherPlacements
@@ -4182,26 +4167,18 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                 ( gizmoMovedDoc, _ ) =
                     Edit.apply (SetMatrix draggedSurfaceUpdates) baseDoc
 
-                effectiveBoxOf placement =
-                    let
-                        pConn =
-                            Connectivity.extractPartConnectivity placement.part resolveLines
-
-                        rawBox =
-                            List.head pConn.boundingBoxes
-                                |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-                    in
-                    Connectivity.effectiveEnvelope rawBox pConn.connections
+                connOf placement =
+                    Connectivity.extractPartConnectivity placement.part resolveLines
 
                 otherPlacements =
                     Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
                         |> List.filter (\p -> not (List.member p.id drag.ids))
 
                 sceneBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
                 draggedOrigBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) originalPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) originalPlacements
 
                 isValidSnap snap =
                     if model.collisionMode == Connectivity.CollisionOff then
@@ -4217,7 +4194,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
             if model.altHeld || model.snapDistance <= 0 then
                 let
                     draggedBoxes =
-                        List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) currentDraggedPlacements
+                        List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) currentDraggedPlacements
 
                     collidingPairs =
                         Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4302,7 +4279,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     Nothing ->
                         let
                             draggedBoxes =
-                                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) currentDraggedPlacements
+                                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) currentDraggedPlacements
 
                             collidingPairs =
                                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4344,12 +4321,7 @@ partLocalBox resolveLines part model =
                 conn =
                     Connectivity.extractPartConnectivity part resolveLines
             in
-            case conn.boundingBoxes of
-                box :: _ ->
-                    Connectivity.effectiveEnvelope box conn.connections
-
-                [] ->
-                    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
+            Connectivity.restBox conn
 
 
 {-| Move the dragged parts by `delta` (document space) from where the drag
@@ -4386,23 +4358,15 @@ applyDragDelta drag amount point delta model =
                 _ ->
                     Nothing
 
-        effectiveBoxOf placement =
-            let
-                conn =
-                    Connectivity.extractPartConnectivity placement.part resolveLines
-
-                rawBox =
-                    List.head conn.boundingBoxes
-                        |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-            in
-            Connectivity.effectiveEnvelope rawBox conn.connections
+        connOf placement =
+            Connectivity.extractPartConnectivity placement.part resolveLines
 
         otherPlacements =
             Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
                 |> List.filter (\p -> not (List.member p.id drag.ids))
 
         sceneBoxes =
-            List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
+            List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
         draggedPlacements =
             drag.ids
@@ -4413,12 +4377,12 @@ applyDragDelta drag amount point delta model =
                 |> List.filterMap (\id -> Document.getPlacement id drag.original)
 
         draggedOrigBoxes =
-            List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) originalPlacements
+            List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) originalPlacements
     in
     if model.altHeld || model.snapDistance <= 0 then
         let
             draggedBoxes =
-                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) draggedPlacements
+                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) draggedPlacements
 
             collidingPairs =
                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4519,7 +4483,7 @@ applyDragDelta drag amount point delta model =
                     Nothing ->
                         let
                             draggedBoxes =
-                                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) draggedPlacements
+                                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) draggedPlacements
 
                             collidingPairs =
                                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4632,11 +4596,13 @@ turnCommand model ids turned =
             Group (turned :: moves)
 
 
-{-| The move that puts the first studded part of `ids` back on the stud lattice
+{-| The move that puts the first stud-ruled part of `ids` back on the stud lattice
 in `document`, applied to the whole selection so a group moves rigidly (the same
 rule as `Studio.Core`'s `restudDelta`). It is worked out in world space and
 expressed in the active submodel's frame. Nothing in fine mode or at move step 1
-(free placement), or when no id is studded or already on the lattice.
+(free placement), or when no id is stud-ruled (`Connectivity.isStudRuled`: studs
+or anti-studs, no Technic point off the stud axis, upright) or already on the
+lattice.
 -}
 latticeMovesFor : Model -> Document -> List Int -> List Command
 latticeMovesFor model document ids =
@@ -4670,7 +4636,7 @@ latticeMovesFor model document ids =
                                 conn =
                                     Connectivity.extractPartConnectivity p.part resolveLines
                             in
-                            if Connectivity.isStudded conn then
+                            if Connectivity.isStudRuled conn (Mat4.mul accum p.matrix) then
                                 Just ( conn, p )
 
                             else
