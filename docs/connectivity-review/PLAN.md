@@ -262,3 +262,30 @@ Phase agents should re-derive this from the live KM file rather than trust the t
 - Hole/axle extent tolerance is 1.5 LDU (`boxTolerance`).
 - The P1 allow-list of non-curated table keys is `legacyEntries` in CuratedCoverageTest (P3 turns 3794/3829/6014 into aliases; D1/D2 work in P2b removes or curates the rest). `knownCatalogKeys` in Connectivity.elm is hand-kept next to the case; add a key there with every new entry.
 - Skipped: the optional raw-polygon underside detector (11477, 50950, 61678, 6005, 13547, 4286 stay manual for P2).
+
+---
+
+## P2a result
+
+- **KnownMismatches: 101 → 39 rows** (71 → 28 parts). All chunk 1, 2 and 3 rows left the baseline (62 rows fixed in the table); no row was added. The 39 left are P2b (chunk 4 non-rotational, chunk 5) and P4 (6 hinge clip counts, 2430 pin) items. CCT pending list: 13547, 41769a, 41770a removed (6 left, all P2b). `knownKeyMismatches` is now only `3829` (P2b/P3). `knownCatalogKeys` gained 13547, 41769a, 41770a.
+- **Health** (`Studio/Health.elm`): `studRuled` uses `hasOffAxisTechnicPoints` (a Technic point with |n·y| < 0.9); `isMisaligned` skips an item that is `technicJoined` to any other item. New HealthTest cases: 3700 turned 90° off-grid still exempt; 3941 off-grid on a plate → Misaligned; 4589 off-grid on the ground → Misaligned (control); 4589 on a vertical 3704 off-grid → healthy.
+- **Table:** every chunk 1-2 (a)/(b) and chunk 3 (a) fix applied after checking the bundles; new helpers `verticalAxleHole startId centreY length` (centre + both entrances, ids 300+ on studded parts) and `makeAxleWithStop` (87083, 55013). `makeAxle` boxes are ±6.
+
+**Deviations from the reports (each checked against the geometry):**
+- 61678 gets **two** new anti-studs: (0,16,10) as reported, and (0,8,30): `box5-1` at (0,8,28) is a 4 LDU deep cavity x ±6, z 20..36 that a stud fits (the report said "none at z 20..40").
+- Stepped curved slopes (11477, 15068, 93273, 50950, 61678) now have **one box per underside level** (steps verified at z 0 / ±20 / 10 / 0+20), lowest level first, so each anti-stud sits at its box's bottom (ConnectivityTest layout invariant). Until P5's all-box collision, drag collisions see only the first box (the lowest level), so the raised part does not collide while dragging.
+- 13547 has **three** boxes (studded part over the curve's low end z −30..−10 first, reaching Y 24; hollow-stud end z −70..−30 to Y 22; plate end), not the report's two, so the stud at (0,8,−20) sits on a box top.
+- 41769a/41770a: the CGT wants the taper column's cells (whole `stud4`/`2-4stud4` tubes), but the underside's inner taper wall (x ≈ ∓8 at z 10, ∓13.4 at z 30) leaves no room for a stud there, including the wide end's cell. Per-issue allow-list rows "anti-stud missing" with that reason. Hidden aliases 41769/41770 not added (P3 alias map).
+- 32125: the studs/anti-studs at 20/40 LDU along each blade are right, but the grid-cell rule cannot see 1-wide arms at 120°. New CGT rule `besidePost`: an anti-stud under a top stud, 10 LDU from a `stud3*` post, is "next to a tube".
+- 87083/55013: their stop box (±8) is second, so ConnectivityTest's "box 1 reaches the bottom" invariant lists them as exceptions (like 15070/4022).
+- 18938 holes: triples at x ±40 (centre, normal outward), ±50 (outer entrance, outward) and ±30 (inner entrance, inward), z −20/0/20, y −20; box −77..77 × −30..10. ConnectivityTest turntable counts now (18,0) for 18938 and assert the 18 positions.
+- 4740 keeps its centre anti-stud plus the four cells. 14769/18674 optional centre anti-stud **not** added (a tube's own spot is accepted, not required; left as is to avoid new snap candidates).
+- 11214: only the box (−30..30); the optional extra pin point was not added. 4274: pin (−10,0,0) length 20, friction False; 89678 the same with friction True; both boxes −20..4.
+- `Simulation/Meshes.elm` was **not** changed: `isFrictionShaft`/`hasAxleShaft` are hard-coded name lists that never read the table's friction flag, so 4274's change broke nothing (SimulationTest green). Deriving them from the table stays with P5 item 3 (note: 3673, a frictionless pin, would start counting as a pin shaft if derived from `TechnicPinMale`).
+
+**Notes for later phases:**
+- `Data.gearParts` 18938/99009/99010 holes are still the old generated ones (P5 item 4); no test compares them with the table.
+- 92013 now has a vertical axle hole (ids 300–302) and a socket housing box; the Towball socket point is P4.
+- 99010 box uses the pitch radius across (±35) and the geometry's Y (−29..10); 99009 uses the geometry faces (±29 × ±27). Health's 99009↔99010 exemption must survive P4's `rotationalJoined`.
+- P5's stud-grid unification must reuse `hasOffAxisTechnicPoints` (same 0.9 threshold) and the `technicJoined` skip.
+- Racer/sails starter bases that use 3941/4032b/2489/4589/59900/92013 may now see Technic points (vertical axle holes) and wider axle boxes after the P6 vendor bump.

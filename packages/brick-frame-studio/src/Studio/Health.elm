@@ -16,8 +16,9 @@ and supports, but are never moved.
 
 `check` reports:
 
-  - `Misaligned` — a studded part (one with stud points and no Technic points)
-    that connects to nothing and is not where studs put it. Either it rests on
+  - `Misaligned` — a studded part (one with stud points and no Technic points
+    off the stud axis) that connects to nothing (by studs or Technic points) and
+    is not where studs put it. Either it rests on
     the ground with its origin off the stud lattice (`Connectivity.studOffset`),
     or it sits on studs below (a stud of another part at its anti-stud height,
     under its footprint). A part connects when one of its anti-studs lies within
@@ -373,7 +374,7 @@ itemOf cache glued id part matrix rawBoxes =
         , antis = []
         , glued = Set.member id glued
         , studRuled =
-            (Connectivity.isStudded conn || hasAntiStudPoints conn) && not (hasTechnicPoints conn)
+            (Connectivity.isStudded conn || hasAntiStudPoints conn) && not (hasOffAxisTechnicPoints conn)
         }
 
 
@@ -475,9 +476,17 @@ hasAntiStudPoints conn =
     List.any (\point -> point.connType == AntiStud) conn.connections
 
 
-hasTechnicPoints : PartConnectivity -> Bool
-hasTechnicPoints conn =
-    List.any (\point -> isTechnicType point.connType) conn.connections
+{-| Whether the part has a Technic point whose axis is not the stud axis, such
+as a Technic brick's horizontal pin holes: those parts are legitimately pinned
+off the stud grid, so the stud rule does not judge them. A vertical axle hole
+(2 x 2 round brick 3941, cone 4589) runs along the stud axis and keeps the part
+under the stud rule.
+-}
+hasOffAxisTechnicPoints : PartConnectivity -> Bool
+hasOffAxisTechnicPoints conn =
+    List.any
+        (\point -> isTechnicType point.connType && abs (Vec3.getY point.normal) < 0.9)
+        conn.connections
 
 
 isTechnicType : ConnectionType -> Bool
@@ -655,6 +664,7 @@ isMisaligned item others =
     (item.studRuled
         && Connectivity.isUpright item.conn item.matrix
         && not (connects item others)
+        && not (List.any (technicJoined item) others)
         && (if restsOnGround item then
                 not (latticeOk item)
 

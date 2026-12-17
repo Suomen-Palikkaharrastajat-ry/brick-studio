@@ -72,6 +72,8 @@ allowList =
                , ( ( "4000.dat", "bar (candidate) count" ), "ladder rails are real bars, not modelled as connections" )
                , ( ( "4624.dat", "bar (candidate) count" ), "the rim's wheel-pin hole, not a bar (unmodelled)" )
                , ( ( "3829c01.dat", "bar (candidate) count" ), "steering wheel stem, not modelled as a bar" )
+               , ( ( "41769a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ −8 at z 10, ≈ −13.4 at z 30) leaves no room for a stud on the x = −10 column" )
+               , ( ( "41770a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ 8 at z 10, ≈ 13.4 at z 30) leaves no room for a stud on the x = 10 column" )
                ]
         )
 
@@ -338,7 +340,25 @@ antiStudMismatches pf conn =
                 List.filter (\p -> not (isOutside p) && List.any (\t -> isPost t && sameXZ t.position p) tubes) table
 
             else
-                List.filter (\p -> not (isOutside p) && not (List.any (\c -> sameXZ c p) acceptable)) table
+                List.filter (\p -> not (isOutside p) && not (List.any (\c -> sameXZ c p) acceptable) && not (besidePost p)) table
+
+        -- A 1-wide arm off the grid (a rotor's blades at 120°): a post sits
+        -- between two top studs, so a stud fits under each of them, 10 LDU from
+        -- the post along the arm.
+        besidePost p =
+            List.any (\s -> sameXZ s.position p) (upStuds pf)
+                && List.any
+                    (\t ->
+                        let
+                            ( tx, _, tz ) =
+                                t.position
+
+                            d =
+                                sqrt ((tx - Vec3.getX p.localPosition) ^ 2 + (tz - Vec3.getZ p.localPosition) ^ 2)
+                        in
+                        isPost t && abs (d - 10) < 0.5
+                    )
+                    tubes
     in
     List.filterMap identity
         [ nonEmpty "anti-stud missing" (List.map tripleText missing)

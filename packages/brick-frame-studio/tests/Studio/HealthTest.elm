@@ -417,6 +417,25 @@ technicTests =
             \_ ->
                 lines [ brick "3700.dat" 5 -24 0 ]
                     |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
+        , test "a Technic brick 3700 turned a quarter about Y and placed off-grid is still exempt" <|
+            \_ ->
+                lines [ "1 14 5 -24 5 0 0 -1 0 1 0 1 0 0 3700.dat" ]
+                    |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
+        , test "a 2 x 2 round brick 3941 (vertical axle hole) off-grid on a plate is misaligned" <|
+            \_ ->
+                lines [ brick "3020.dat" 0 -8 0, brick "3941.dat" 5 -32 0 ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 1 } ] (Health.check noParts doc Set.empty))
+        , test "a cone 4589 off-grid on the ground is misaligned (control)" <|
+            \_ ->
+                lines [ brick "4589.dat" 5 -24 5 ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a cone 4589 on a vertical axle, off the stud grid, is not misaligned" <|
+            \_ ->
+                lines
+                    [ brick "4589.dat" 5 -24 5
+                    , "1 0 5 -25 5 0 -1 0 1 0 0 0 0 1 3704.dat"
+                    ]
+                    |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
         , test "a 16T gear placed slightly offset on an axle pin in a Technic brick snaps flush on the pin rather than lifting out" <|
             \_ ->
                 let

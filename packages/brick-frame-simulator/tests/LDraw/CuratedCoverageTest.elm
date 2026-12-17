@@ -29,14 +29,11 @@ allowList : Dict String String
 allowList =
     Dict.fromList
         [ ( "125c01.dat", "boat hull: too irregular for a hand-made box; the fallback is acceptable" )
-        , ( "13547.dat", "pending chunk review (connection-points review chunk 2)" )
         , ( "2417.dat", "pending chunk review (connection-points review chunk 5)" )
         , ( "3470.dat", "pending chunk review (connection-points review chunk 5)" )
         , ( "3471.dat", "pending chunk review (connection-points review chunk 5)" )
         , ( "30104k01.dat", "pending chunk review (connection-points review chunk 4)" )
         , ( "30104k02.dat", "pending chunk review (connection-points review chunk 4)" )
-        , ( "41769a.dat", "pending chunk review (connection-points review chunk 2)" )
-        , ( "41770a.dat", "pending chunk review (connection-points review chunk 2)" )
         , ( "4790.dat", "pending chunk review (connection-points review chunk 5)" )
         , ( "48729a.dat", "pending chunk review (connection-points review chunk 4)" )
         , ( "64644.dat", "pending chunk review (connection-points review chunk 5)" )
@@ -66,7 +63,7 @@ connection-points review (32123/32123a in P2a, 3829 in P2b).
 -}
 knownKeyMismatches : List String
 knownKeyMismatches =
-    [ "32123", "32123a", "3829" ]
+    [ "3829" ]
 
 
 {-| The table keys whose entry's `part` field is not the key's own file.
