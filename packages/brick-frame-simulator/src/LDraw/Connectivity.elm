@@ -2139,6 +2139,15 @@ knownCatalogKeys =
     , "3711"
     , "92338-f1"
     , "92338-f2"
+    , "30104k01"
+    , "30104k02"
+    , "48729a"
+    , "64644"
+    , "4790"
+    , "2417"
+    , "3470"
+    , "3471"
+    , "125c01"
     , "4000"
     , "4593"
     , "60601"
@@ -2262,33 +2271,14 @@ knownCatalogPart name =
             Just (makeBrick 6 2 8 "3795.dat")
 
         "3794" ->
-            Just (makeJumperPlate1x2 "3794.dat")
+            -- LDraw "~Moved to 3794a" (alias in P3); same geometry as 3794a/3794b
+            Just (jumperPlate1x2WithPost "3794.dat")
 
         "3794a" ->
-            -- Plate 1 x 2 with one centre stud: the underside's solid post sits
-            -- at (0, 8, 0), so only the two end cells take a stud
-            Just
-                { part = "3794a.dat"
-                , connections =
-                    [ studAt 1 (vec3 0 0 0)
-                    , antiStudAt 101 (vec3 -10 8 0)
-                    , antiStudAt 102 (vec3 10 8 0)
-                    ]
-                , boundingBoxes = [ boxOf -20 -4 -10 20 8 10 ]
-                }
+            Just (jumperPlate1x2WithPost "3794a.dat")
 
         "3794b" ->
-            -- Plate 1 x 2 with one centre stud: the underside's solid post sits
-            -- at (0, 8, 0), so only the two end cells take a stud
-            Just
-                { part = "3794b.dat"
-                , connections =
-                    [ studAt 1 (vec3 0 0 0)
-                    , antiStudAt 101 (vec3 -10 8 0)
-                    , antiStudAt 102 (vec3 10 8 0)
-                    ]
-                , boundingBoxes = [ boxOf -20 -4 -10 20 8 10 ]
-                }
+            Just (jumperPlate1x2WithPost "3794b.dat")
 
         "15573" ->
             Just (makeJumperPlate1x2 "15573.dat")
@@ -2508,13 +2498,28 @@ knownCatalogPart name =
             Just (makeGear 15.0 20.0 "69778.dat")
 
         "94925" ->
+            -- Gear 16 tooth reinforced: one axle hole, body z ±10 (box at the pitch radius).
             Just (makeGear 20.0 20.0 "94925.dat")
 
         "32498" ->
-            Just (makeGear 45.0 20.0 "32498.dat")
+            -- Gear 36 tooth double bevel: centre axle hole, axle holes at (0, ±20)
+            -- and pin holes at (±20, 0), all along z (checked against the geometry).
+            let
+                base =
+                    makeGear 45.0 20.0 "32498.dat"
+
+                extraAxleHoles =
+                    [ ( 0, 20 ), ( 0, -20 ) ]
+                        |> List.indexedMap (\i ( x, y ) -> makeAxleHolePoints (10 + i * 3) 10.0 (vec3 x y 0))
+                        |> List.concat
+            in
+            Just { base | connections = base.connections ++ extraAxleHoles ++ makeGearPinHoles 30 [ ( 20, 0 ), ( -20, 0 ) ] }
 
         "32072" ->
-            Just (makeGear 20.0 20.0 "32072.dat")
+            -- Knob wheel: four knobs at radius 22 (tips at 30), z ±10. It meshes only
+            -- with another knob wheel on a crossing axle (Gear.Detect); the box stays
+            -- at the knob radius like other gears' pitch-radius boxes.
+            Just (makeGear 22.0 20.0 "32072.dat")
 
         "3648" ->
             let
@@ -3253,73 +3258,68 @@ knownCatalogPart name =
                 base =
                     makeBrick 2 1 8 "14418.dat"
 
+                -- joint8socket1 at (30, 4, 0): the ball centre, opening toward +X
                 socket =
                     { id = 50
                     , connType = BallSocketFemale
-                    , localPosition = vec3 0 4 -20
-                    , normal = vec3 0 0 -1
-                    , tangent = vec3 1 0 0
+                    , localPosition = vec3 30 4 0
+                    , normal = vec3 1 0 0
+                    , tangent = vec3 0 1 0
                     }
             in
             Just { base | connections = socket :: base.connections }
 
+        -- Wheels and tyres, measured from the LDraw geometry: rim radius and Z span,
+        -- the hub hole where the geometry has one, and each tyre's bore = the
+        -- radius of the rims it fits (its inner lip grips the rim's groove).
         "4624" ->
-            Just (makeWheelRim False 10.0 16.0 16.0 "4624.dat")
+            -- Wheel-pin hole r4 at z -2..8, open toward +Z (closed at z -5)
+            Just (wheelRim 10 -8 8 16 [ technicAt 1 (TechnicPinFemale { length = 10 }) (vec3 0 0 3) (vec3 0 0 1) ] "4624.dat")
 
         "3641" ->
-            Just (makeTire 8.0 18.0 16.0 16.0 "3641.dat")
+            Just (makeTire 16.0 18.0 10.0 16.0 "3641.dat")
 
         "6014b" ->
-            Just (makeWheelRim False 13.5 24.0 27.0 (clean ++ ".dat"))
+            Just (rim6014 "6014b.dat")
 
         "6014" ->
-            Just (makeWheelRim False 13.5 24.0 27.0 (clean ++ ".dat"))
+            -- LDraw "~Moved to 6014a" (alias in P3); kept on the 6014b rim
+            Just (rim6014 "6014.dat")
 
         "6015" ->
-            Just (makeTire 12.5 24.8 28.0 27.0 "6015.dat")
+            Just (makeTire 28.0 25.0 13.0 27.0 "6015.dat")
 
         "56890" ->
-            Just (makeTire 12.5 30.0 28.0 27.0 "56890.dat")
+            Just (makeTire 28.0 30.0 13.0 27.0 "56890.dat")
 
         "42610" ->
-            Just (makeWheelRim False 14.0 20.0 27.0 "42610.dat")
+            -- r6 pin hole through the hub, z -8..8
+            Just (wheelRim 14 -10 10 27 [ technicAt 1 (TechnicPinFemale { length = 16 }) (vec3 0 0 0) (vec3 0 0 1) ] "42610.dat")
 
         "50951" ->
-            Just (makeTire 12.0 19.0 16.0 27.0 (clean ++ ".dat"))
+            Just (makeTire 16.0 19.0 14.0 27.0 "50951.dat")
 
         "50945" ->
-            Just (makeTire 12.0 19.0 16.0 27.0 (clean ++ ".dat"))
+            -- LDraw part alias of 50951 (same geometry)
+            Just (makeTire 16.0 19.0 14.0 27.0 "50945.dat")
 
         "55982" ->
-            Just (makeWheelRim True 21.0 34.0 42.0 "55982.dat")
+            -- Axle hole z 0..20
+            Just (wheelRim 21 -17 20 42 (makeAxleHolePoints 1 10.0 (vec3 0 0 10)) "55982.dat")
 
         "55981" ->
-            Just (makeWheelRim False 21.0 34.0 42.0 "55981.dat")
+            -- The LDraw file ("Needs Work") draws no hub hole; the pin hole is kept
+            Just (wheelRim 21 -20 20 42 [ technicAt 1 (TechnicPinFemale { length = 21 }) (vec3 0 0 -10) (vec3 0 0 1) ] "55981.dat")
 
         "56891" ->
-            Just (makeTire 20.0 37.0 35.0 42.0 "56891.dat")
+            Just (spanZ -28 17 (makeTire 45.0 46.0 21.0 42.0 "56891.dat"))
 
         "56145" ->
-            let
-                baseRim =
-                    makeWheelRim True 38.0 44.0 75.0 "56145.dat"
-            in
-            Just
-                { baseRim
-                    | connections =
-                        baseRim.connections
-                            ++ makeGearPinHoles 200
-                                [ ( 0, 20 )
-                                , ( 0, -20 )
-                                , ( 17.32, 10 )
-                                , ( -17.32, 10 )
-                                , ( 17.32, -10 )
-                                , ( -17.32, -10 )
-                                ]
-                }
+            -- Axle hole z -20..0 (axl3hole); the geometry has no pin holes
+            Just (wheelRim 38 -25 25 75 (makeAxleHolePoints 1 10.0 (vec3 0 0 -10)) "56145.dat")
 
         "44309" ->
-            Just (makeTire 34.0 54.0 56.0 75.0 "44309.dat")
+            Just (makeTire 54.0 54.0 38.0 75.0 "44309.dat")
 
         "4600" ->
             let
@@ -3418,39 +3418,38 @@ knownCatalogPart name =
                 }
 
         "1846" ->
+            -- Car mudguard 4 x 3 x 1.667: centre 1 x 2 block (studs at Y 0, stud3
+            -- post at (0, 32, 0) so anti-studs only beside it), side steps x ±20..40
+            -- Y 20..40 with studs at Y 24 (no tubes under them), arch z -50..-10
+            -- (top slab Y 0..8, legs |x| 32..40 down to Y 40). Lowest level first.
             Just
-                { part = "1846.dat"
-                , connections =
-                    [ studAt 1 (vec3 -10 0 0)
-                    , studAt 2 (vec3 10 0 0)
-                    , studAt 3 (vec3 -30 24 0)
-                    , studAt 4 (vec3 30 24 0)
-                    , antiStudAt 10 (vec3 -10 32 0)
-                    , antiStudAt 11 (vec3 0 32 0)
-                    , antiStudAt 12 (vec3 10 32 0)
-                    , antiStudAt 13 (vec3 -30 40 0)
-                    , antiStudAt 14 (vec3 30 40 0)
-                    , antiStudAt 15 (vec3 -30 40 -40)
-                    , antiStudAt 16 (vec3 30 40 -40)
+                (makePart "1846.dat"
+                    [ vec3 -10 0 0, vec3 10 0 0, vec3 -30 24 0, vec3 30 24 0 ]
+                    [ vec3 -10 32 0, vec3 10 32 0 ]
+                    [ boxOf -40 20 -10 -20 40 10
+                    , boxOf 20 20 -10 40 40 10
+                    , boxOf -20 -4 -10 20 32 10
+                    , boxOf -40 0 -50 40 8 -10
+                    , boxOf -40 8 -50 -32 40 -10
+                    , boxOf 32 8 -50 40 40 -10
                     ]
-                , boundingBoxes = [ { min = vec3 -40 -4 -10, max = vec3 40 32 10 } ]
-                }
+                )
 
         "50745" ->
+            -- Car mudguard 4 x 2.5 x 2: 2 x 2 stud block (x, z ±20, Y 0..24, stud3
+            -- post at (0, 24, 10) so anti-studs only beside it) and an arch wall at
+            -- z -28..-20 (centre (0, 29), crown Y -8..1, legs |x| 28..40 to Y 40).
+            -- Lowest level first.
             Just
-                { part = "50745.dat"
-                , connections =
-                    [ studAt 1 (vec3 -30 0 10)
-                    , studAt 2 (vec3 -10 0 10)
-                    , studAt 3 (vec3 10 0 10)
-                    , studAt 4 (vec3 30 0 10)
-                    , antiStudAt 10 (vec3 -30 24 10)
-                    , antiStudAt 11 (vec3 -10 24 10)
-                    , antiStudAt 12 (vec3 10 24 10)
-                    , antiStudAt 13 (vec3 30 24 10)
+                (makePart "50745.dat"
+                    grid2x2Studs
+                    [ vec3 -10 24 10, vec3 10 24 10 ]
+                    [ boxOf -40 1 -28 -28 40 -20
+                    , boxOf 28 1 -28 40 40 -20
+                    , boxOf -20 -4 -20 20 24 20
+                    , boxOf -40 -8 -28 40 1 -20
                     ]
-                , boundingBoxes = [ { min = vec3 -40 -4 0, max = vec3 40 24 20 } ]
-                }
+                )
 
         "2352" ->
             Just (makeSlope 4 2 72 "2352.dat")
@@ -3472,26 +3471,11 @@ knownCatalogPart name =
                 }
 
         "3829c01" ->
-            Just
-                { part = "3829c01.dat"
-                , connections =
-                    [ antiStudAt 1 (vec3 -10 8 0)
-                    , antiStudAt 2 (vec3 10 8 0)
-                    , antiStudAt 3 (vec3 0 8 0)
-                    ]
-                , boundingBoxes = [ { min = vec3 -20 -38 -10, max = vec3 20 8 10 } ]
-                }
+            Just (steeringStand "3829c01.dat")
 
         "3829" ->
-            Just
-                { part = "3829c01.dat"
-                , connections =
-                    [ antiStudAt 1 (vec3 -10 8 0)
-                    , antiStudAt 2 (vec3 10 8 0)
-                    , antiStudAt 3 (vec3 0 8 0)
-                    ]
-                , boundingBoxes = [ { min = vec3 -20 -38 -10, max = vec3 20 8 10 } ]
-                }
+            -- LDraw "~Moved to 3829c01" (alias in P3)
+            Just (steeringStand "3829.dat")
 
         -- ── Microscale, slopes and inverted slopes ─────────────────────
         -- Measured from the LDraw part files (kulits tree). New entries keep a
@@ -3730,12 +3714,12 @@ knownCatalogPart name =
             Just (makePart "32607.dat" [ vec3 0 0 0 ] [ vec3 0 8 0 ] [ boxOf -10 -4 -26 28 8 10 ])
 
         "2423" ->
-            -- Plant leaves 4 x 3: six leaf studs, a stud tube under the centre and
-            -- under the far leaf tip; the 3-LDU leaves are boxed to Y 8
+            -- Plant leaves 4 x 3: six leaf studs and one stud tube, under the centre
+            -- (the far leaf tip has none); the 3-LDU leaves are boxed to Y 8
             Just
                 (makePart "2423.dat"
                     [ vec3 0 0 0, vec3 -20 0 -20, vec3 20 0 -20, vec3 -20 0 -40, vec3 20 0 -40, vec3 0 0 -60 ]
-                    [ vec3 0 8 0, vec3 0 8 -60 ]
+                    [ vec3 0 8 0 ]
                     [ boxOf -26 -4 -68 26 8 10 ]
                 )
 
@@ -4013,7 +3997,9 @@ knownCatalogPart name =
             Just (makeBrick 4 1 8 "4315.dat")
 
         "44570" ->
-            -- Hinge plate 3 x 4 locking (fingers omitted; the z +10 anti-stud row is inferred)
+            -- Hinge plate 3 x 4 locking (fingers omitted). The tubes sit at z -20
+            -- (stud4 at x ±20, a partial tube at x 0), so only the z -30 and -10 rows
+            -- take a stud; the z +10 row grips nothing.
             let
                 positions =
                     List.concatMap (\x -> List.map (\z -> ( x, z )) [ 10, -10, -30 ]) (centeredPitch 4)
@@ -4021,7 +4007,7 @@ knownCatalogPart name =
             Just
                 (makePart "44570.dat"
                     (List.map (\( x, z ) -> vec3 x 0 z) positions)
-                    (List.map (\( x, z ) -> vec3 x 8 z) positions)
+                    (positions |> List.filter (\( _, z ) -> z < 0) |> List.map (\( x, z ) -> vec3 x 8 z))
                     [ boxOf -40 -4 -40 40 8 20 ]
                 )
 
@@ -4152,10 +4138,14 @@ knownCatalogPart name =
                 }
 
         "60176" ->
-            -- Constraction connector 3 x 2 with ball socket: axle hole along X (socket omitted)
+            -- Constraction connector 3 x 2 with ball socket: axle hole along X and a
+            -- second one along Y at z 20 (socket omitted until the sized ball type, P4)
             Just
                 { part = "60176.dat"
-                , connections = [ technicAt 1 (TechnicAxleFemale { length = 40 }) (vec3 0 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicAxleFemale { length = 40 }) (vec3 0 0 0) (vec3 1 0 0)
+                    , technicAt 2 (TechnicAxleFemale { length = 20 }) (vec3 0 0 20) (vec3 0 1 0)
+                    ]
                 , boundingBoxes = [ boxOf -20 -10 -29.2 20 10 30 ]
                 }
 
@@ -4189,7 +4179,17 @@ knownCatalogPart name =
             Just (makeBrick 2 1 8 "44302a.dat")
 
         "44568" ->
-            Just (makeBrick 4 1 8 "44568.dat")
+            -- Hinge plate 1 x 4 locking: the underside has one stud3 post at x 0, so
+            -- only the cells beside it (x ±10) take a stud
+            let
+                base =
+                    makeBrick 4 1 8 "44568.dat"
+            in
+            Just
+                { base
+                    | connections =
+                        List.filter (\c -> c.connType /= AntiStud || abs (Vec3.getX c.localPosition) < 11) base.connections
+                }
 
         "3937" ->
             -- Hinge 1 x 2 base (anti-studs inferred)
@@ -4226,6 +4226,115 @@ knownCatalogPart name =
             -- Chain 5 Links, catenary: the same end rings, the middle links sag to y = 15.7
             Just (chain5Links "92338-f2.dat" 15.7)
 
+        "30104k01" ->
+            -- Minifig chain end: hollow stud (holds a bar along Y, like a clip) over a
+            -- stud tube, and a ring toward +Z (x ±5.5, y 0..3, to z 20) for a link
+            Just
+                (withConnections [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0) ]
+                    (makePart "30104k01.dat" [ vec3 0 0 0 ] [ vec3 0 8 0 ] [ boxOf -8 -4 -8 8 8 8, boxOf -5.5 0 8 5.5 3 20 ])
+                )
+
+        "30104k02" ->
+            -- Minifig chain link: interlocks only with other links (not modelled)
+            Just (makePart "30104k02.dat" [] [] [ boxOf -5.5 -14.5 -1.5 5.5 5.5 1.5 ])
+
+        "48729a" ->
+            -- Bar 1.5L with clip: the clip's r4 bore at the origin along Z, the bar r4
+            -- along Y from 6.4 to 31 (rounded end). The clip body is left out of the
+            -- box so a held bar does not collide (D8).
+            Just
+                (withConnections
+                    [ clipAt 20 (vec3 0 0 0) (vec3 0 0 1)
+                    , barAt 21 (vec3 0 12 0) (vec3 0 1 0)
+                    , barAt 22 (vec3 0 26 0) (vec3 0 1 0)
+                    ]
+                    (makePart "48729a.dat" [] [] [ boxOf -4 6.4 -4 4 31 4 ])
+                )
+
+        "64644" ->
+            -- Minifig telescope: hollow stud on top (its r4 bore, y 2..18, holds a bar
+            -- along Y, like a clip), an r6 socket open at y 40 (a stud fits), body r8
+            Just
+                (withConnections [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0) ]
+                    (makePart "64644.dat" [ vec3 0 0 0 ] [ vec3 0 40 0 ] [ boxOf -8 -4 -8 8 40 8 ])
+                )
+
+        "4790" ->
+            -- Boat ship's wheel with unslotted pin: hub stud at y 0, spokes and rim at
+            -- y 0..14 (r52), hub r9 to y 20 and an r6 shaft y 22..40 that plugs into a
+            -- pin hole like a frictionless Technic pin (medium confidence: the shaft
+            -- is hollow (r4 bore), it could also be read as a bar; verify in the studio)
+            Just
+                (withConnections [ technicAt 20 (TechnicPinMale { length = 18, friction = False }) (vec3 0 31 0) (vec3 0 1 0) ]
+                    (makePart "4790.dat" [ vec3 0 0 0 ] [] [ boxOf -9 -4 -9 9 40 9, boxOf -52 0 -52 52 14 52 ])
+                )
+
+        "2417" ->
+            -- Plant leaves 6 x 5: 14 leaf studs (hollow); stud tubes (stud4/stud4a)
+            -- open at y 8 under six of them
+            Just
+                (makePart "2417.dat"
+                    [ vec3 -40 0 0
+                    , vec3 -40 0 20
+                    , vec3 -40 0 40
+                    , vec3 -20 0 -40
+                    , vec3 -20 0 -20
+                    , vec3 -20 0 40
+                    , vec3 0 0 -60
+                    , vec3 0 0 0
+                    , vec3 20 0 -40
+                    , vec3 20 0 -20
+                    , vec3 20 0 40
+                    , vec3 40 0 0
+                    , vec3 40 0 20
+                    , vec3 40 0 40
+                    ]
+                    [ vec3 0 8 0, vec3 -40 8 0, vec3 40 8 0, vec3 -40 8 40, vec3 40 8 40, vec3 0 8 -60 ]
+                    [ boxOf -48 -4 -68 48 8 48 ]
+                )
+
+        "3470" ->
+            -- Plant tree pine small: a 2 x 2 round base (y 0..8) with a stud4 tube, so
+            -- the four cells around it take a stud; no top stud
+            Just (makePart "3470.dat" [] (grid2x2At 8) [ boxOf -24 0 -24 24 8 24, boxOf -43 -136 -43 43 0 43 ])
+
+        "3471" ->
+            -- Plant tree pine large: the same base as 3470
+            Just (makePart "3471.dat" [] (grid2x2At 8) [ boxOf -24 0 -24 24 8 24, boxOf -44 -151 -44 44 0 44 ])
+
+        "125c01" ->
+            -- Boat hull 8 x 28 x 3 (with dark grey top). Studs exact (132, from the
+            -- geometry): deck rims at y 0, stern step at y 24, the well floor at y 64.
+            -- Boxes approximate: keel y 60..89.3 (z -228..177), bow, side walls
+            -- (open well x ±40, z -140..140, floor y 64), stern block, stern step
+            -- (y 20..36, z 180..220).
+            let
+                zs a b =
+                    List.map (\i -> toFloat (a + 20 * i)) (List.range 0 ((b - a) // 20))
+
+                rows y xs zList =
+                    List.concatMap (\x -> List.map (\z -> vec3 x y z) zList) xs
+
+                studs =
+                    rows 0 [ -50, 50 ] (zs -170 170)
+                        ++ rows 0 [ -30, 30 ] (zs -250 -150 ++ [ 150, 170 ])
+                        ++ rows 0 [ -10, 10 ] (zs -290 -150 ++ [ 150, 170 ])
+                        ++ rows 24 [ -30, -10, 10, 30 ] [ 210 ]
+                        ++ rows 64 [ -30, -10, 10, 30 ] (zs -130 130)
+            in
+            Just
+                (makePart "125c01.dat"
+                    studs
+                    []
+                    [ boxOf -68 60 -228 68 89.32 177
+                    , boxOf -68 -4 -341.32 68 60 -140
+                    , boxOf -68 -4 -140 -40 60 180
+                    , boxOf 40 -4 -140 68 60 180
+                    , boxOf -40 -4 140 40 60 180
+                    , boxOf -68 20 180 68 36 220
+                    ]
+                )
+
         "4000" ->
             -- Ladder 4 x 15.6 with pivot
             Just (makePart "4000.dat" [] [] [ boxOf -266 -21 -35 46 34 35 ])
@@ -4257,7 +4366,7 @@ knownCatalogPart name =
                     ]
                 , boundingBoxes =
                     [ { min = vec3 -20 -4 -20, max = vec3 20 8 20 }
-                    , { min = vec3 -20 -40 12, max = vec3 20 0 20 }
+                    , { min = vec3 -20 -40 12, max = vec3 20 0 25 }
                     ]
                 }
 
@@ -4291,9 +4400,11 @@ barAt id position barAxis =
     technicAt id (BarFemale { diameter = 4.0 }) position barAxis
 
 
-{-| Chain 5 Links (92338): an end ring at each end, 100 LDU apart along Z. Each
-ring (30104k01) is a 3.2 mm hole along Y that holds a bar, like a clip; the box
-runs from the first ring's rim to the last's and down to the lowest link.
+{-| Chain 5 Links (92338): an end piece (30104k01) at each end, 100 LDU apart
+along Z. Each has a hollow stud on top (`stud2a` at y 0) and a stud tube under
+it (`stud4a`, open at y 8); the hollow stud's 3.2 mm bore holds a bar along Y,
+like a clip. Boxes: the lowest middle links first (they sag to `bottom`), then
+the two end pieces (y -4..8).
 -}
 chain5Links : String -> Float -> PartConnectivity
 chain5Links partName bottom =
@@ -4301,7 +4412,45 @@ chain5Links partName bottom =
         [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0)
         , clipAt 21 (vec3 0 2 100) (vec3 0 1 0)
         ]
-        (makePart partName [] [] [ boxOf -8 -4 -8 8 bottom 108 ])
+        (makePart partName
+            [ vec3 0 0 0, vec3 0 0 100 ]
+            [ vec3 0 8 0, vec3 0 8 100 ]
+            (if bottom > 8 then
+                [ boxOf -5.5 -4 8 5.5 bottom 92, boxOf -8 -4 -8 8 8 8, boxOf -8 -4 92 8 8 108 ]
+
+             else
+                [ boxOf -8 -4 -8 8 8 108 ]
+            )
+        )
+
+
+{-| Car steering stand and wheel (3829c01, legacy name 3829): a 1 x 2 base whose
+stud3 post sits at (0, 8, 0), so only the two end cells take a stud.
+-}
+steeringStand : String -> PartConnectivity
+steeringStand partName =
+    { part = partName
+    , connections =
+        [ antiStudAt 1 (vec3 -10 8 0)
+        , antiStudAt 2 (vec3 10 8 0)
+        ]
+    , boundingBoxes = [ boxOf -20 -38 -10 20 8 10 ]
+    }
+
+
+{-| Plate 1 x 2 with one centre stud (3794a/3794b): the underside's solid post
+sits at (0, 8, 0), so only the two end cells take a stud.
+-}
+jumperPlate1x2WithPost : String -> PartConnectivity
+jumperPlate1x2WithPost partName =
+    { part = partName
+    , connections =
+        [ studAt 1 (vec3 0 0 0)
+        , antiStudAt 101 (vec3 -10 8 0)
+        , antiStudAt 102 (vec3 10 8 0)
+        ]
+    , boundingBoxes = [ boxOf -20 -4 -10 20 8 10 ]
+    }
 
 
 {-| A connection point with an explicit type, position and normal; the tangent
@@ -5083,26 +5232,54 @@ makeWheelRim isAxleHole thickness radius tireDiameter partName =
     }
 
 
-{-| Procedurally generate connectivity descriptor for a tire.
-Center is at (0, 0, 0) with axis Z.
-Uses 4 hollow ring wall bounding boxes surrounding the central bore [-innerR, innerR] x [-innerR, innerR]
-so axles, pins, bushes, and wheel holders passing through the center never collide with the tire.
+{-| A wheel rim of `radius` spanning `zMin`..`zMax` along its axle (Z), with the
+`WheelRim` point for tyres of `tireDiameter` and the given hub hole points.
+-}
+wheelRim : Float -> Float -> Float -> Float -> List ConnectionPoint -> String -> PartConnectivity
+wheelRim radius zMin zMax tireDiameter holes partName =
+    { part = partName
+    , connections =
+        { id = 100
+        , connType = WheelRim { diameter = tireDiameter }
+        , localPosition = vec3 0 0 0
+        , normal = vec3 0 0 1
+        , tangent = vec3 1 0 0
+        }
+            :: holes
+    , boundingBoxes = [ boxOf -radius -radius zMin radius radius zMax ]
+    }
+
+
+{-| Wheel rim 12 x 11 (6014b, and the legacy name 6014): r13, z -20..8, with a
+wheel-pin hole (`wpinhol2`) centred at z 4.25, 7.5 LDU long.
+-}
+rim6014 : String -> PartConnectivity
+rim6014 partName =
+    wheelRim 13 -20 8 27 [ technicAt 1 (TechnicPinFemale { length = 7.5 }) (vec3 0 0 4.25) (vec3 0 0 1) ] partName
+
+
+{-| `pc` with every box's Z range set to `z0`..`z1` (parts that are not
+symmetric along their axle).
+-}
+spanZ : Float -> Float -> PartConnectivity -> PartConnectivity
+spanZ z0 z1 pc =
+    { pc | boundingBoxes = List.map (\b -> { min = vec3 (Vec3.getX b.min) (Vec3.getY b.min) z0, max = vec3 (Vec3.getX b.max) (Vec3.getY b.max) z1 }) pc.boundingBoxes }
+
+
+{-| Procedurally generate connectivity descriptor for a tire: `makeTire thickness
+outerR boreR tireDiameter`. Center is at (0, 0, 0) with axis Z.
+Uses 4 hollow ring wall bounding boxes surrounding the central bore [-boreR, boreR] x [-boreR, boreR]
+(the radius of the rims the tyre fits) so the rim, axles, pins, bushes, and wheel holders passing
+through the center never collide with the tire.
 -}
 makeTire : Float -> Float -> Float -> Float -> String -> PartConnectivity
-makeTire thickness outerR inner tireDiameter partName =
+makeTire thickness outerR boreR tireDiameter partName =
     let
         halfThick =
             thickness / 2.0
 
         innerR =
-            if inner >= outerR then
-                inner / 2.0
-
-            else if inner > outerR * 0.65 then
-                inner / 2.0
-
-            else
-                inner
+            boreR
 
         connections =
             [ { id = 1

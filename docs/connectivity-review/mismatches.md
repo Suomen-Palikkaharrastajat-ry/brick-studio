@@ -22,6 +22,8 @@ Total: 176 geometry mismatches over 111 parts; 21 name-list problems; 11 missing
 
 **After P2a (Health stud rule + table fixes chunks 1–3, see PLAN.md "P2a result"):** KnownMismatches has 39 rows over 28 parts; every chunk 1, 2 and 3 row is gone. By issue: box differs 15, clip count 8, anti-stud not next to a tube 6, stud missing 3, axle hole extra 2, stud extra 1, pin missing 1, pin hole missing 1, pin hole extra 1, axle hole missing 1. All remaining rows belong to P2b (chunks 4 non-rotational and 5) or P4 (hinge clip counts, 2430 pin). CuratedCoverageTest's pending list no longer has 13547, 41769a, 41770a.
 
+**After P2b (table fixes chunks 4 non-rotational, 5, 6; D1/D2, see PLAN.md "P2b result"):** KnownMismatches has 7 rows over 7 parts, all P4 items: clip count 4275b, 4276b, 44301a, 44302a, 44568, 44570 (hinges) and 2430 pin missing (swivel). CuratedCoverageTest's pending allow-list is empty and `knownKeyMismatches` is empty. Curated now (brick-catalog): 94925, 32498, 32072 (visible) and 50945 (hidden part alias of 50951), so they are checked too; 3003b/3004b/3005b are brick-catalog legacy names (not LDraw parts), and 3794/3829/6014 stay `legacyEntries` until P3.
+
 By issue: box differs 84, bar (candidate) count 16, anti-stud not next to a tube 13, clip count 12, axle hole extra 11, axle hole missing 9, stud missing 6, pin hole extra 5, anti-stud missing 4, pin hole missing 4, stud extra 3, axle missing 2, pin extra 2, pin friction differs 2, pin missing 1, axle hole wrong type 1, axle extra 1
 
 ## Method

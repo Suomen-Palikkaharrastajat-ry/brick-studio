@@ -27,43 +27,30 @@ import Test exposing (Test, describe, test)
 -}
 allowList : Dict String String
 allowList =
-    Dict.fromList
-        [ ( "125c01.dat", "boat hull: too irregular for a hand-made box; the fallback is acceptable" )
-        , ( "2417.dat", "pending chunk review (connection-points review chunk 5)" )
-        , ( "3470.dat", "pending chunk review (connection-points review chunk 5)" )
-        , ( "3471.dat", "pending chunk review (connection-points review chunk 5)" )
-        , ( "30104k01.dat", "pending chunk review (connection-points review chunk 4)" )
-        , ( "30104k02.dat", "pending chunk review (connection-points review chunk 4)" )
-        , ( "4790.dat", "pending chunk review (connection-points review chunk 5)" )
-        , ( "48729a.dat", "pending chunk review (connection-points review chunk 4)" )
-        , ( "64644.dat", "pending chunk review (connection-points review chunk 5)" )
-        ]
+    Dict.empty
 
 
-{-| Table keys that are not curated parts, with the reason they are kept.
+{-| Table keys that are not curated parts, with the reason they are kept:
+brick-catalog's legacy part names (not LDraw parts; generated into
+LDraw.CuratedParts) plus LDraw `~Moved to` names that P3 turns into aliases.
 -}
 legacyEntries : Dict String String
 legacyEntries =
     Dict.fromList
-        [ ( "3003b", "not in the curated catalog (no LDraw file found); kept for old saves (decision D1, investigated in P2b)" )
-        , ( "3004b", "not in the curated catalog (no LDraw file found); kept for old saves; brick-sails Ingest lists it (decision D1, investigated in P2b)" )
-        , ( "3005b", "not in the curated catalog (no LDraw file found); kept for old saves; brick-sails Ingest lists it (decision D1, investigated in P2b)" )
-        , ( "50945", "not in the curated catalog; a copy of 50951; kept for old saves (decision D1, investigated in P2b)" )
-        , ( "32072", "knob wheel: to be curated in brick-catalog (decision D2, P2b)" )
-        , ( "32498", "gear 36 tooth double bevel: to be curated in brick-catalog (decision D2, P2b)" )
-        , ( "94925", "gear 16 tooth reinforced: to be curated in brick-catalog (decision D2, P2b)" )
-        , ( "3794", "legacy name of the jumper plate 3794a/3794b; becomes an alias in P3" )
-        , ( "3829", "legacy name of the steering wheel 3829c01; becomes an alias in P3" )
-        , ( "6014", "legacy name of the rim 6014b; becomes an alias in P3" )
-        ]
+        (CuratedParts.legacyNames
+            ++ [ ( "3794", "LDraw ~Moved to 3794a stub, not curated; becomes an alias in P3" )
+               , ( "3829", "LDraw ~Moved to 3829c01 stub, not curated; becomes an alias in P3" )
+               , ( "6014", "LDraw ~Moved to 6014a stub (6014a not curated); shares the 6014b rim entry; becomes an alias in P3" )
+               ]
+        )
 
 
-{-| Table keys whose entry's `part` field names another file, to fix in the
-connection-points review (32123/32123a in P2a, 3829 in P2b).
+{-| Table keys whose entry's `part` field names another file (none left after
+the connection-points review, P2b).
 -}
 knownKeyMismatches : List String
 knownKeyMismatches =
-    [ "3829" ]
+    []
 
 
 {-| The table keys whose entry's `part` field is not the key's own file.

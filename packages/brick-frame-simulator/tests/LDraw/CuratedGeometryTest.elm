@@ -58,7 +58,7 @@ allowList =
             ++ List.map (\file -> ( ( file, "axle hole extra" ), "gear axle hole kept on the 20 LDU grid (hole ends at ±10 so axles seat from either face)" ))
                 [ "6589.dat", "4143.dat", "3649.dat", "32198.dat", "32198a.dat", "3650.dat", "3650b.dat", "3650c.dat" ]
             ++ List.map (\file -> ( ( file, "box differs" ), "clip, bar, hinge or ball envelope left out of the box (D8): drag collisions must not hit a held bar or a mated hinge" ))
-                [ "14417.dat", "14418.dat", "15712.dat", "2555.dat", "2335.dat", "2429.dat", "2430.dat", "30258.dat", "32828.dat", "4081b.dat", "4085.dat", "4085c.dat", "4275b.dat", "4276b.dat", "4315.dat", "44301a.dat", "44302a.dat", "44568.dat", "44570.dat", "61252.dat", "63868.dat" ]
+                [ "14417.dat", "14418.dat", "15712.dat", "2555.dat", "2335.dat", "2429.dat", "2430.dat", "30258.dat", "32828.dat", "4081b.dat", "4085.dat", "4085c.dat", "4275b.dat", "4276b.dat", "4315.dat", "44301a.dat", "44302a.dat", "44568.dat", "44570.dat", "48729a.dat", "61252.dat", "63868.dat" ]
             ++ List.map (\file -> ( ( file, "box differs" ), "wheel pins left out of the box so a rim can seat on them" ))
                 [ "24326.dat", "4488.dat", "4600.dat" ]
             ++ [ ( ( "15712.dat", "clip count" ), "the clip has no clip primitive (drawn with plain cylinders)" )
@@ -72,7 +72,14 @@ allowList =
                , ( ( "4000.dat", "bar (candidate) count" ), "ladder rails are real bars, not modelled as connections" )
                , ( ( "4624.dat", "bar (candidate) count" ), "the rim's wheel-pin hole, not a bar (unmodelled)" )
                , ( ( "3829c01.dat", "bar (candidate) count" ), "steering wheel stem, not modelled as a bar" )
-               , ( ( "41769a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ −8 at z 10, ≈ −13.4 at z 30) leaves no room for a stud on the x = −10 column" )
+               , ( ( "48729a.dat", "clip count" ), "the clip has no clip primitive (drawn with spheres and plain cylinders)" )
+               , ( ( "3470.dat", "bar (candidate) count" ), "the pine tree's tip, not a bar" )
+               , ( ( "4790.dat", "bar (candidate) count" ), "the ship's wheel spokes and handles, and the bore of its hollow pin: not bars" )
+               , ( ( "64644.dat", "bar (candidate) count" ), "the inner wall of the telescope's lower barrel, not a bar" )
+               ]
+            ++ List.map (\file -> ( ( file, "clip count" ), "hollow stud (stud2a) whose bore holds a bar, modelled as a clip; the geometry has no clip primitive" ))
+                [ "92338-f1.dat", "92338-f2.dat", "30104k01.dat", "64644.dat" ]
+            ++ [ ( ( "41769a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ −8 at z 10, ≈ −13.4 at z 30) leaves no room for a stud on the x = −10 column" )
                , ( ( "41770a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ 8 at z 10, ≈ 13.4 at z 30) leaves no room for a stud on the x = 10 column" )
                ]
         )

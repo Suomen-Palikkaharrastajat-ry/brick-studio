@@ -1,16 +1,16 @@
-module LDraw.CuratedParts exposing (visibleFiles)
+module LDraw.CuratedParts exposing (legacyNames, visibleFiles)
 
 {-| The visible (not hidden) part files of brick-catalog's curated list: what
 Brick Play's search can reach. CuratedCoverageTest checks each one against
 Connectivity.knownCatalogPart.
 
-Generated from curated-parts.json at brick-catalog 8ba84ca (2026-11-29).
+Generated from curated-parts.json at brick-catalog 4891685 (2026-12-17).
 Do not edit by hand: run `make curated-parts`.
 
 -}
 
 
-{-| 285 visible curated part files, in catalog order.
+{-| 288 visible curated part files, in catalog order.
 -}
 visibleFiles : List String
 visibleFiles =
@@ -299,4 +299,19 @@ visibleFiles =
     , "48729a.dat"
     , "41769a.dat"
     , "41770a.dat"
+    , "94925.dat"
+    , "32498.dat"
+    , "32072.dat"
+    ]
+
+
+{-| 3 legacy part names (without ".dat") with brick-catalog's reason: names
+old saves use that are not LDraw parts, so they cannot be curated
+(brick-catalog data/legacy-part-names.json).
+-}
+legacyNames : List ( String, String )
+legacyNames =
+    [ ( "3003b", "Not an LDraw part: absent from the official library (complete.zip 2026-11-29) and the unofficial library (ldrawunf.zip, 2026-12-17). Old saves use it for Brick 2 x 2; apps treat it as 3003." )
+    , ( "3004b", "Not an LDraw part: absent from the official library (complete.zip 2026-11-29) and the unofficial library (ldrawunf.zip, 2026-12-17). Old saves and brick-sails ingest use it for Brick 1 x 2; apps treat it as 3004." )
+    , ( "3005b", "Not an LDraw part: absent from the official library (complete.zip 2026-11-29) and the unofficial library (ldrawunf.zip, 2026-12-17); only 3005bpf1 exists, a ~Moved to 3005pf1 stub. Old saves and brick-sails ingest use it for Brick 1 x 1; apps treat it as 3005." )
     ]

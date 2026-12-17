@@ -11,6 +11,10 @@
 // https://catalog.palikkaharrastajat.fi/indices/parts-curated.json (or a saved
 // copy), which lists only visible parts. Run it through `make curated-parts`,
 // which also elm-formats the output.
+//
+// The module also lists brick-catalog's legacy part names (names old saves use
+// that are not LDraw parts): data/legacy-part-names.json next to a local
+// <source>, or indices/legacy-part-names.json next to an index URL.
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -50,9 +54,23 @@ export function visibleFiles(data) {
   throw new Error('unknown curated list format')
 }
 
-export function elmModule(files, label) {
+// The legacy names file next to <source>, or null when it is absent.
+async function readLegacy(source) {
+  if (/^https?:\/\//.test(source)) {
+    const url = source.replace(/[^/]*$/, 'legacy-part-names.json')
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+    return response.json()
+  }
+  const file = path.join(path.dirname(source), 'legacy-part-names.json')
+  if (!fs.existsSync(file)) throw new Error(`${file} not found (brick-catalog's legacy part names)`)
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+export function elmModule(files, label, legacy = []) {
   const items = files.map((f) => JSON.stringify(f))
-  return `module LDraw.CuratedParts exposing (visibleFiles)
+  const legacyItems = legacy.map((e) => `( ${JSON.stringify(e.name)}, ${JSON.stringify(e.reason)} )`)
+  return `module LDraw.CuratedParts exposing (legacyNames, visibleFiles)
 
 {-| The visible (not hidden) part files of brick-catalog's curated list: what
 Brick Play's search can reach. CuratedCoverageTest checks each one against
@@ -70,6 +88,15 @@ visibleFiles : List String
 visibleFiles =
     [ ${items.join('\n    , ')}
     ]
+
+
+{-| ${legacy.length} legacy part names (without ".dat") with brick-catalog's reason: names
+old saves use that are not LDraw parts, so they cannot be curated
+(brick-catalog data/legacy-part-names.json).
+-}
+legacyNames : List ( String, String )
+legacyNames =
+    ${legacyItems.length ? `[ ${legacyItems.join('\n    , ')}\n    ]` : '[]'}
 `
 }
 
@@ -79,4 +106,5 @@ if (!source) {
   process.exit(2)
 }
 const { data, label } = await readSource(source)
-process.stdout.write(elmModule(visibleFiles(data), label))
+const legacy = await readLegacy(source)
+process.stdout.write(elmModule(visibleFiles(data), label, legacy))

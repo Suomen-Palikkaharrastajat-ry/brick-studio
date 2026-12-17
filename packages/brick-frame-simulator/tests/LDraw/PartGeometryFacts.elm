@@ -8,7 +8,7 @@ Holes, axles and pins are segments: `position` is the middle, `axis` the
 direction (sign-free), `length` the extent. `bbox` covers all geometry,
 `bodyBox` all but the studs' own geometry.
 
-Generated from brick-catalog 8ba84ca (2026-11-29) dist/bundles.
+Generated from brick-catalog 4891685 (2026-12-17) dist/bundles.
 Do not edit by hand: run `make part-geometry-facts`.
 
 -}
@@ -89,7 +89,7 @@ type alias PartialTube =
     }
 
 
-{-| 313 curated parts by file name.
+{-| 317 curated parts by file name.
 -}
 facts : Dict String PartFacts
 facts =
@@ -7666,6 +7666,64 @@ facts =
                 ]
             , gearTeeth = []
             , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, 1 ) ] }, { position = ( 0, 8, 0 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, -1 ), ( 0, 1 ), ( 1, -1 ), ( 1, 1 ) ] } ]
+            , unresolved = []
+            }
+          )
+        , ( "94925.dat"
+          , { file = "94925.dat"
+            , hidden = False
+            , movedTo = Nothing
+            , category = "Technic"
+            , bbox = { min = ( -21.64, -21.64, -10 ), max = ( 21.64, 21.64, 10 ) }
+            , bodyBox = { min = ( -21.64, -21.64, -10 ), max = ( 21.64, 21.64, 10 ) }
+            , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
+            , gearTeeth = [ { primitive = "tooth16.dat", count = 16 } ]
+            , partialTubes = []
+            , unresolved = []
+            }
+          )
+        , ( "32498.dat"
+          , { file = "32498.dat"
+            , hidden = False
+            , movedTo = Nothing
+            , category = "Technic"
+            , bbox = { min = ( -47, -47, -10 ), max = ( 47, 47, 10 ) }
+            , bodyBox = { min = ( -47, -47, -10 ), max = ( 47, 47, 10 ) }
+            , connectors =
+                [ { kind = AxleHole, position = ( 0, -20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" }
+                , { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" }
+                , { kind = AxleHole, position = ( 0, 20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" }
+                , { kind = PinHole, position = ( -20, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
+                , { kind = PinHole, position = ( 20, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
+                ]
+            , gearTeeth = [ { primitive = "toothb12.dat", count = 36 } ]
+            , partialTubes = []
+            , unresolved = []
+            }
+          )
+        , ( "32072.dat"
+          , { file = "32072.dat"
+            , hidden = False
+            , movedTo = Nothing
+            , category = "Technic"
+            , bbox = { min = ( -30, -30, -10 ), max = ( 30, 30, 10 ) }
+            , bodyBox = { min = ( -30, -30, -10 ), max = ( 30, 30, 10 ) }
+            , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
+            , gearTeeth = []
+            , partialTubes = []
+            , unresolved = []
+            }
+          )
+        , ( "50945.dat"
+          , { file = "50945.dat"
+            , hidden = True
+            , movedTo = Nothing
+            , category = "Vehicle"
+            , bbox = { min = ( -19, -19, -8 ), max = ( 19, 19, 8 ) }
+            , bodyBox = { min = ( -19, -19, -8 ), max = ( 19, 19, 8 ) }
+            , connectors = []
+            , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )

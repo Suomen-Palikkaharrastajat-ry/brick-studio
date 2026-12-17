@@ -263,6 +263,9 @@ gearLabel spec =
 
                     WormGear ->
                         "T"
+
+                    KnobWheel ->
+                        " knob"
         in
         String.fromInt spec.teeth ++ suffix
 

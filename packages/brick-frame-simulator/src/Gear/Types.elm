@@ -35,6 +35,8 @@ does not imply that the part is itself a freely rotating output (see
     spur gear on parallel axles and as a bevel gear at right angles.
   - `CrownGear` — the 24T crown gear: face teeth mesh with a spur gear at right
     angles, and its rim teeth mesh like a spur gear on parallel axles.
+  - `KnobWheel` — the 4-knob wheel 32072: meshes only with another knob wheel
+    on a crossing axle at right angles.
 
 -}
 type GearKind
@@ -44,6 +46,7 @@ type GearKind
     | CrownGear
     | WormGear
     | TurntableGear
+    | KnobWheel
 
 
 {-| Local axis around which a gear rotates. Most LDraw gears use local +Z;
