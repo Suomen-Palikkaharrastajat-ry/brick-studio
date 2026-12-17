@@ -372,3 +372,21 @@ test('reconnectOnClosed: true keeps a viewer waiting for a new broadcaster', asy
   assert.equal(net.sockets.length, 2, 'reconnected to the room')
   v.stop()
 })
+
+test('a reconnect socket that never opens is given up on and retried', async () => {
+  const net = fakeNet()
+  const timers = fakeTimers()
+  const { b } = await startBroadcaster(net, timers, { reconnect: true })
+  net.sockets[0].drop()
+  timers.advance(500)
+  assert.equal(net.sockets.length, 2)
+  // The new socket hangs (never opens, never closes).
+  timers.advance(15000)
+  assert.equal(net.sockets[1].readyState, 3, 'the hanging socket is closed')
+  timers.advance(1000)
+  assert.equal(net.sockets.length, 3, 'and another attempt made')
+  net.sockets[2].open()
+  assert.equal(b.reconnecting, false)
+  b.stop({ notifyRoom: false })
+  assert.equal(timers.size, 0)
+})

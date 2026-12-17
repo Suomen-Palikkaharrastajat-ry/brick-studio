@@ -149,6 +149,11 @@ export function createRoomHub() {
     broadcast(msg) {
       for (const id of Array.from(this.dcs.keys())) this.deliver(id, msg)
     }
+    dropViewer(viewerId) {
+      const link = this.dcs.get(viewerId)
+      this.dcs.delete(viewerId)
+      if (link) link.readyState = 'closed'
+    }
     openChannelCount() {
       return Array.from(this.dcs.values()).filter((l) => l.readyState === 'open').length
     }

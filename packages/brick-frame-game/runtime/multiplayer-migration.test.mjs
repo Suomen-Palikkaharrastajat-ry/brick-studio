@@ -62,9 +62,9 @@ test('a leaving host hands the room to its named successor at once', async () =>
   assert.equal(b.state().mySlot, 3)
   assert.equal(env.hub.closes, 0, 'the room was never closed')
   assert.equal(host.storage.getItem('brick-mp.session.ROOMA'), null)
-  // The old host's seat is freed later like any dropped seat.
-  await clock.run(MP_TIMING.RECONNECT_GRACE_MS, 1000)
+  // The old host left on purpose: no seat is kept for it.
   assert.deepEqual(a.state().players.map((p) => p.slot), [2, 3])
+  assert.ok(b.states.every((st) => st.role === 'player'))
 })
 
 test('a host leaving an empty room closes it', async () => {
@@ -93,6 +93,7 @@ test('of two candidates racing, one wins and the other rejoins it', async () => 
   assert.equal(env.hub.refusals, 1)
   assert.equal(a.state().role, 'host')
   assert.equal(b.state().role, 'player')
+  assert.ok(b.states.every((st) => st.role === 'player'), 'the loser never showed itself as host')
   assert.equal(b.conn().state, 'connected')
   assert.equal(b.state().mySlot, 3)
   // B does not try again later.
@@ -120,16 +121,52 @@ test('a host whose signalling fails while another took over becomes a guest with
   assert.equal(env.hub.closes, 0)
 })
 
-test('a lone host demoted by a long signalling drop takes its room back', async () => {
+test('a lobby host with no guests rides out a long signalling drop as host', async () => {
   const env = createRoomHub()
   const clock = createClock()
   const { host } = await openRoom(env, clock, 0)
-  env.hub.broadcaster.dropSignal(true)
-  await clock.run(MP_TIMING.DEMOTE_AFTER_MS + 1000)
-  await clock.run(MP_TIMING.GRACE_UNEXPLAINED_MS + 1000)
+  const b = env.hub.broadcaster
+  const starts = env.hub.starts
+  b.dropSignal(true)
+  await clock.run(MP_TIMING.DEMOTE_AFTER_MS + 2000)
   assert.equal(host.state().role, 'host')
+  assert.equal(host.conn().state, 'reconnecting')
+  assert.equal(env.hub.starts, starts, 'no demotion, no new connection')
+  b.reconnectSignal()
+  await clock.run(100)
   assert.equal(host.conn().state, 'connected')
-  assert.equal(env.hub.broadcaster.opts.roomId, 'ROOMA')
+  assert.ok(host.states.every((st) => st.role === 'host'))
+})
+
+test('a refused candidate does not cut an offer in progress, and gives up after a few tries', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a] } = await openRoom(env, clock, 1)
+  // Another page holds the room but never reaches A (a stuck host).
+  const blocker = env.hub.broadcaster
+  env.hub.frozen.add(blocker)
+  blocker.connectViewer = () => {}
+  gone(host)
+  env.hub.broadcaster = blocker
+  await clock.run(MP_TIMING.GRACE_UNEXPLAINED_MS + 500)
+  assert.equal(env.hub.refusals, 1)
+  assert.equal(a.state().role, 'player')
+  // An offer is being connected to A's new viewer: no retry cuts it.
+  const v = Array.from(env.hub.viewers.values()).at(-1)
+  v.pc = {}
+  const starts = env.hub.starts
+  await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 4, 500)
+  assert.equal(env.hub.starts, starts)
+  assert.equal(env.hub.viewers.get(v.viewerId), v, 'the viewer is kept')
+  // No offer after all: a bounded number of retries, then it just waits.
+  v.pc = null
+  await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 40, 1000)
+  assert.ok(env.hub.refusals <= 1 + MP_TIMING.MAX_TAKEOVER_RETRIES)
+  const refusals = env.hub.refusals
+  await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 40, 1000)
+  assert.equal(env.hub.refusals, refusals)
+  assert.equal(a.conn().state, 'host_lost')
+  assert.ok(a.states.every((st) => st.role === 'player'))
 })
 
 test('a race in progress goes on after a handoff; a countdown restarts', async () => {

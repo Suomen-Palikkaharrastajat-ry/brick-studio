@@ -153,3 +153,23 @@ The client works with the current `broadcast-signaling` worker. A newer one
 (notes/signaling, `takeover=1` + WebSocket auto-response `ping`/`pong`) also
 lets a takeover replace a host socket that stopped answering for 25 s
 (half-open), which the old worker keeps refusing with 409 until it times out.
+
+## 7. Caveats
+
+- **`pagehide` always says `reload`.** A page cannot tell a reload from a
+  closed tab, so a host closing its tab makes its guests wait the reload
+  grace (20 s) before one takes over. Leave (in the game) hands over at once.
+- **Leaving on purpose frees the seat at once.** A player's Leave sends
+  `leaving`, a host's Leave names a successor, and the new host keeps no
+  seat for a host that left on purpose; only drops keep a seat for 60 s.
+- **Duplicated tabs** are told apart by the BroadcastChannel check (a new
+  player id and tab id). Without BroadcastChannel, a duplicated tab looks
+  like a reload of the same tab and takes over its seat.
+- **Mixed versions during a rollout.** Pages on the old runtime (or a game
+  without `resilient: true`) send joins without a player id: a resilient host
+  seats them as before (no seat grace for them), and they never take a room
+  over. An old host does not ping, so its resilient guests skip the silence
+  check for it (they still notice its channel or room closing); an old
+  host's Leave still closes the room. Roll out to both games at once,
+  and deploy the signalling worker (stale-socket takeover) independently: the
+  client works with the old worker too.

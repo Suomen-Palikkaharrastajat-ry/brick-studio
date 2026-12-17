@@ -86,11 +86,28 @@ test('a closed room or a closed channel tells the guest at once', async () => {
   const { host, players: [a, b] } = await openRoom(env, clock)
   env.hub.broadcaster.crash()
   await clock.run(100)
-  for (const g of [a, b]) {
-    assert.equal(g.conn().state, 'host_lost')
-    assert.equal(g.conn().deadlineMs, clock.now() - 100 + MP_TIMING.GRACE_UNEXPLAINED_MS)
-  }
+  const lostAt = clock.now() - 100
+  for (const g of [a, b]) assert.equal(g.conn().state, 'host_lost')
+  // Each counts down to its own turn to take over.
+  assert.equal(a.conn().deadlineMs, lostAt + MP_TIMING.GRACE_UNEXPLAINED_MS)
+  assert.equal(b.conn().deadlineMs, lostAt + MP_TIMING.GRACE_UNEXPLAINED_MS + MP_TIMING.CANDIDATE_STAGGER_MS)
   assert.ok(host)
+})
+
+test('a guest past its deadline shows no countdown', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { players: [a] } = await openRoom(env, clock, 1)
+  // Someone else holds the room and never answers: A's takeover is refused.
+  const blocker = env.hub.broadcaster
+  blocker.dcs.clear()
+  env.hub.frozen.add(blocker)
+  await clock.run(MP_TIMING.HOST_SILENCE_MS + 1000)
+  assert.equal(a.conn().state, 'host_lost')
+  assert.ok(a.conn().deadlineMs > clock.now())
+  await clock.run(MP_TIMING.GRACE_UNEXPLAINED_MS + 1000)
+  assert.equal(a.conn().state, 'host_lost')
+  assert.equal(a.conn().deadlineMs, null)
 })
 
 test('a reloading host resumes its room and the guests keep their seats', async () => {
@@ -153,9 +170,11 @@ test('a join claiming a live seat from another tab gets a fresh id and seat', as
   const env = createRoomHub()
   const clock = createClock()
   const { host, players: [a] } = await openRoom(env, clock, 1)
-  // A duplicated tab: same sessionStorage (player id), different page.
+  // A duplicated tab: same sessionStorage (player id), different page. (Its
+  // copied tab id is replaced by the BroadcastChannel check; this tests the
+  // host's own rule for when that check is missing or too slow.)
   const copy = new MemStorage()
-  for (const [k, v] of a.storage.map) copy.setItem(k, v)
+  for (const [k, v] of a.storage.map) if (k !== 'brick-mp.tabId') copy.setItem(k, v)
   const dup = makePage(env, clock, { storage: copy })
   dup.mgr.joinRoom('ROOMA', 'Dup', 'Raft')
   await clock.run(300)
@@ -224,4 +243,48 @@ test('the connection message names the host, the seats and the deadline', async 
   assert.equal(c.hostSlot, 1)
   assert.equal(c.deadlineMs, null)
   assert.deepEqual(c.seats, [{ slot: 1, name: 'Host', connected: true }, { slot: 2, name: 'G1', connected: true }])
+})
+
+test('a reloaded guest whose old channel still looks open gets its own seat back', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a, b] } = await openRoom(env, clock)
+  // The old page vanished without closing its connection (the host's channel
+  // stays 'open' until ICE consent times out).
+  const old = env.hub.viewers.get('v1')
+  old.stopped = true
+  env.hub.viewers.delete('v1')
+  const a2 = reloadPage(env, clock, a)
+  a2.mgr.resumeOrJoin('ROOMA', 'G1', 'Boat1')
+  await clock.run(300)
+  assert.equal(a2.state().mySlot, 2)
+  assert.equal(a2.mgr.playerId, a.mgr.playerId)
+  assert.equal(env.hub.broadcaster.dcs.has('v1'), false, 'the old channel is dropped')
+  assert.equal(host.state().players.length, 3)
+  assert.equal(b.state().mySlot, 3)
+})
+
+test('a guest that leaves on purpose frees its seat at once', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a] } = await openRoom(env, clock)
+  a.mgr.leaveRoom()
+  await clock.run(500)
+  assert.deepEqual(host.state().players.map((p) => p.slot), [1, 3])
+  assert.equal(a.state().roomId, '')
+})
+
+test('a guest of an older host (no pings) does not report it lost for its silence', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const a = makePage(env, clock)
+  const old = new env.FakeBroadcaster('', { onParticipantMessage: () => {}, onParticipantLeave: () => {} })
+  await old.start()
+  a.mgr.joinRoom('OLD1', 'A', '')
+  await clock.run(100)
+  old.sendTo('v1', { type: 'room_state', roomId: 'OLD1', status: 'lobby', countdown: 3, players: [{ slot: 1, id: 'host', name: 'Host' }], targetViewerId: 'v1', assignedSlot: 2 })
+  await clock.run(100)
+  assert.equal(a.conn().state, 'connected')
+  await clock.run(MP_TIMING.HOST_SILENCE_MS * 3)
+  assert.equal(a.conn().state, 'connected')
 })

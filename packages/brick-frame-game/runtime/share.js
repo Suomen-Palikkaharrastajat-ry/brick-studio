@@ -408,12 +408,26 @@ export class Broadcaster {
       return
     }
     this.ws = ws
+    let opened = false
+    let timeout = null
     const drop = () => {
+      if (timeout) {
+        this.timers.clearTimeout(timeout)
+        timeout = null
+      }
       if (this.stopped || this.ws !== ws) return
       try { ws.close() } catch {}
       this.scheduleReconnect()
     }
+    // Like connect(): a socket that never opens is given up on and retried.
+    timeout = this.timers.setTimeout(() => {
+      timeout = null
+      if (!opened) drop()
+    }, 15000)
     ws.addEventListener('open', () => {
+      opened = true
+      if (timeout) this.timers.clearTimeout(timeout)
+      timeout = null
       if (this.stopped || this.ws !== ws) return
       this.reconnecting = false
       this.reconnectAttempt = 0
