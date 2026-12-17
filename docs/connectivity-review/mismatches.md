@@ -16,7 +16,9 @@ Every geometry row below is an entry of `packages/brick-frame-simulator/tests/LD
 | 5 | 33 | 21 | 0 | 5 |
 | 6 | 0 | 0 | 0 | 0 |
 
-Total: 176 geometry mismatches over 111 parts; 21 name-list problems; 11 missing table entries. Chunk 6 has no baseline rows: its 10 table-only entries have no bundle to check against, and its findings are the classifier gaps below.
+Total: 176 geometry mismatches over 111 parts; 21 name-list problems; 11 missing table entries.
+
+**After P1 (review-tool improvements, see PLAN.md "P1 result"):** KnownMismatches has 101 rows over 71 parts (45 rows moved to the per-issue allow-list in CuratedGeometryTest, 30 cleared by tool rules). By issue: box differs 48, anti-stud not next to a tube 10, axle hole missing 9, clip count 8, stud missing 5, pin hole missing 4, pin hole extra 4, anti-stud missing 4, stud extra 3, axle hole extra 2, pin missing 1, pin friction differs 1, axle hole wrong type 1, axle extra 1. The per-chunk table above and the row lists below are the chunk 0 baseline; KnownMismatches.elm is the live list. Chunk 6 has no baseline rows: its 10 table-only entries have no bundle to check against, and its findings are the classifier gaps below.
 
 By issue: box differs 84, bar (candidate) count 16, anti-stud not next to a tube 13, clip count 12, axle hole extra 11, axle hole missing 9, stud missing 6, pin hole extra 5, anti-stud missing 4, pin hole missing 4, stud extra 3, axle missing 2, pin extra 2, pin friction differs 2, pin missing 1, axle hole wrong type 1, axle extra 1
 

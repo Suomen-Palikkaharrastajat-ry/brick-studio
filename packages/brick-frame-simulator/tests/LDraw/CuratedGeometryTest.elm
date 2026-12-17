@@ -18,20 +18,24 @@ Checks, per curated part with a table entry:
   - clips, ball joints and bars: present in the table when the geometry has
     them, and the other way round
   - box: the union of the table boxes matches the geometry's box within
-    `boxTolerance`
+    `boxTolerance` (for gears, the X/Y faces are compared with the pitch radius
+    from Data.gearParts, since meshing gears must not collide)
 
 A geometry without any connector of a family cannot confirm or refute table
 points of that family (gears, for example, draw their axle holes without
 primitives), so those are not reported.
 
 Mismatches already known are listed in LDraw.KnownMismatches: the test fails on
-new mismatches and on baseline entries that no longer occur. Parts in
-`allowList` are skipped with their reason.
+new mismatches and on baseline entries that no longer occur. Mismatches that
+are by design are in `allowList`, per (part, issue) with their reason; an
+allow-list entry that no longer occurs fails the suite too.
 
 -}
 
+import Data
 import Dict exposing (Dict)
 import Expect
+import Gear.Types exposing (GearAxis(..))
 import LDraw.Connectivity exposing (ConnectionPoint, ConnectionType(..), PartConnectivity, knownCatalogPart)
 import LDraw.KnownMismatches as KnownMismatches
 import LDraw.PartGeometryFacts as Facts exposing (Connector, ConnectorKind, PartFacts, Triple)
@@ -40,14 +44,36 @@ import Set
 import Test exposing (Test, describe, test)
 
 
-{-| Parts whose geometry check is skipped on purpose, with the reason.
+{-| Mismatches that are by design, keyed by (part file, issue) with the reason.
+Other issues of the same part are still checked.
 -}
-allowList : Dict String String
+allowList : Dict ( String, String ) String
 allowList =
     Dict.fromList
-        [ ( "60601.dat", "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
-        , ( "60602.dat", "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
-        ]
+        ([ ( ( "60601.dat", "box missing" ), "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
+         , ( ( "60602.dat", "box missing" ), "glass decor: no connections and no box by design; Health skips it inside its frame's box" )
+         , ( ( "32556.dat", "pin extra" ), "3L pin: the middle collar has no connect primitive but sits in a beam hole" )
+         , ( ( "32556a.dat", "pin extra" ), "3L pin: the middle collar has no connect primitive but sits in a beam hole" )
+         ]
+            ++ List.map (\file -> ( ( file, "axle hole extra" ), "gear axle hole kept on the 20 LDU grid (hole ends at ±10 so axles seat from either face)" ))
+                [ "6589.dat", "4143.dat", "3649.dat", "32198.dat", "32198a.dat", "3650.dat", "3650b.dat", "3650c.dat" ]
+            ++ List.map (\file -> ( ( file, "box differs" ), "clip, bar, hinge or ball envelope left out of the box (D8): drag collisions must not hit a held bar or a mated hinge" ))
+                [ "14417.dat", "14418.dat", "15712.dat", "2555.dat", "2335.dat", "2429.dat", "2430.dat", "30258.dat", "32828.dat", "4081b.dat", "4085.dat", "4085c.dat", "4275b.dat", "4276b.dat", "4315.dat", "44301a.dat", "44302a.dat", "44568.dat", "44570.dat", "61252.dat", "63868.dat" ]
+            ++ List.map (\file -> ( ( file, "box differs" ), "wheel pins left out of the box so a rim can seat on them" ))
+                [ "24326.dat", "4488.dat", "4600.dat" ]
+            ++ [ ( ( "15712.dat", "clip count" ), "the clip has no clip primitive (drawn with plain cylinders)" )
+               , ( ( "15712.dat", "bar (candidate) count" ), "the candidate is the clip's bar seat, not a bar" )
+               , ( ( "2555.dat", "clip count" ), "the clip has no clip primitive (drawn with plain cylinders)" )
+               , ( ( "2555.dat", "bar (candidate) count" ), "the candidate is the clip's bar seat, not a bar" )
+               , ( ( "4081b.dat", "clip count" ), "the clip ring has no clip primitive (drawn with hollow-stud ends)" )
+               , ( ( "4081b.dat", "stud missing" ), "the clip ring's hollow-stud ends are not studs a part plugs onto" )
+               , ( ( "3711.dat", "clip count" ), "chain link: clip and bar are modelled, the geometry has no primitive for either" )
+               , ( ( "3711.dat", "bar (candidate) count" ), "chain link: clip and bar are modelled, the geometry has no primitive for either" )
+               , ( ( "4000.dat", "bar (candidate) count" ), "ladder rails are real bars, not modelled as connections" )
+               , ( ( "4624.dat", "bar (candidate) count" ), "the rim's wheel-pin hole, not a bar (unmodelled)" )
+               , ( ( "3829c01.dat", "bar (candidate) count" ), "steering wheel stem, not modelled as a bar" )
+               ]
+        )
 
 
 {-| How far (LDU) each face of the table's box may be from the geometry's.
@@ -92,8 +118,23 @@ suite =
         , test "allow-listed parts are curated and have a table entry" <|
             \_ ->
                 Dict.keys allowList
+                    |> List.map Tuple.first
                     |> List.filter (\file -> not (Dict.member file Facts.facts) || knownCatalogPart file == Nothing)
                     |> Expect.equal []
+        , test "every allow-listed (part, issue) still occurs (remove fixed ones)" <|
+            \_ ->
+                let
+                    occurring =
+                        Set.fromList (List.map (\m -> ( m.file, m.issue )) allMismatches)
+                in
+                Dict.keys allowList
+                    |> List.filter (\key -> not (Set.member key occurring))
+                    |> Expect.equal []
+        , test "a vertical axle hole inside a hollow stud's bore is reported as a bore, not a bar" <|
+            \_ ->
+                Dict.get "4589.dat" Facts.facts
+                    |> Maybe.map (\pf -> ( List.length (ofKind Facts.HollowStudBore pf), List.length (ofKind Facts.BarCandidate pf) ))
+                    |> Expect.equal (Just ( 1, 0 ))
         , test "the facts cover the whole curated list" <|
             \_ ->
                 Expect.atLeast 300 (Dict.size Facts.facts)
@@ -105,31 +146,36 @@ suite =
         ]
 
 
-{-| Every mismatch between a table entry and its part's geometry, as
-"part | issue | evidence" lines, sorted.
+{-| Every mismatch between a table entry and its part's geometry that is not
+allow-listed, as "part | issue | evidence" lines, sorted.
 -}
 mismatches : List String
 mismatches =
+    allMismatches
+        |> List.filter (\m -> not (Dict.member ( m.file, m.issue ) allowList))
+        |> List.map (\m -> m.file ++ " | " ++ m.issue ++ " | " ++ m.evidence)
+        |> List.sort
+
+
+{-| Every mismatch, allow-listed or not.
+-}
+allMismatches : List { file : String, issue : String, evidence : String }
+allMismatches =
     Dict.values Facts.facts
-        |> List.filter (\pf -> not (Dict.member pf.file allowList))
         |> List.concatMap
             (\pf ->
                 case knownCatalogPart pf.file of
                     Just conn ->
                         partMismatches pf conn
+                            |> List.map (\( issue, evidence ) -> { file = pf.file, issue = issue, evidence = evidence })
 
                     Nothing ->
                         []
             )
-        |> List.sort
 
 
-partMismatches : PartFacts -> PartConnectivity -> List String
+partMismatches : PartFacts -> PartConnectivity -> List ( String, String )
 partMismatches pf conn =
-    let
-        line issue evidence =
-            pf.file ++ " | " ++ issue ++ " | " ++ evidence
-    in
     List.concat
         [ studMismatches pf conn
         , antiStudMismatches pf conn
@@ -137,7 +183,6 @@ partMismatches pf conn =
         , countMismatches pf conn
         , boxMismatches pf conn
         ]
-        |> List.map (\( issue, evidence ) -> line issue evidence)
 
 
 
@@ -215,28 +260,52 @@ antiStudMismatches pf conn =
         inside x z =
             x > minX + 5 && x < maxX - 5 && z > minZ + 5 && z < maxZ - 5
 
-        neighbours t =
+        -- 1-wide parts have posts or nothing underneath; only a post's own spot
+        -- is judged there.
+        oneWide =
+            maxX - minX <= 21 || maxZ - minZ <= 21
+
+        isPost t =
+            String.startsWith "stud3" t.primitive
+
+        -- The neighbour steps a tube's wall faces: all eight for a whole tube,
+        -- the facing ones for a partial (cut) tube.
+        facing t =
+            case List.filter (\pt -> Vec3.distance (toVec pt.position) (toVec t.position) < 0.5) pf.partialTubes of
+                pt :: _ ->
+                    List.map (\( dx, dz ) -> ( toFloat dx * 10, toFloat dz * 10 )) pt.faces
+
+                [] ->
+                    [ ( -10, -10 ), ( -10, 0 ), ( -10, 10 ), ( 0, -10 ), ( 0, 10 ), ( 10, -10 ), ( 10, 0 ), ( 10, 10 ) ]
+
+        cellsAt t steps =
             let
                 ( tx, ty, tz ) =
                     t.position
             in
-            [ ( -10, -10 ), ( -10, 0 ), ( -10, 10 ), ( 0, -10 ), ( 0, 10 ), ( 10, -10 ), ( 10, 0 ), ( 10, 10 ) ]
+            steps
                 |> List.map (\( dx, dz ) -> ( tx + dx, ty, tz + dz ))
                 |> List.filter (\( x, _, z ) -> inside x z)
 
-        -- Required: the cells around each tube on the underside grid.
+        neighbours t =
+            cellsAt t (facing t)
+
+        -- Required: the cells a tube's wall faces on the underside grid.
         expected =
             tubes
                 |> List.concatMap neighbours
                 |> List.filter (\( x, _, z ) -> onBoxGrid x z)
                 |> dedupe
 
-        -- Also acceptable: cells on the top studs' grid, and an open tube's own
-        -- spot (a stud fits inside a tube).
+        -- Also acceptable: cells on the top studs' grid, an open tube's own
+        -- spot (a stud fits inside a tube), any cell round a partial tube, and
+        -- the four diagonal cells round a whole stud4 tube.
         acceptable =
             expected
                 ++ (tubes |> List.concatMap neighbours |> List.filter (\( x, _, z ) -> onStudGrid x z))
-                ++ (tubes |> List.filter (\t -> not (String.startsWith "stud3" t.primitive)) |> List.map .position)
+                ++ (tubes |> List.filter (not << isPost) |> List.map .position)
+                ++ (tubes |> List.concatMap (\t -> cellsAt t [ ( -10, -10 ), ( -10, 0 ), ( -10, 10 ), ( 0, -10 ), ( 0, 10 ), ( 10, -10 ), ( 10, 0 ), ( 10, 10 ) ]) |> List.filter (\( x, _, z ) -> onBoxGrid x z || onStudGrid x z))
+                ++ (tubes |> List.filter (\t -> String.startsWith "stud4" t.primitive) |> List.concatMap (\t -> cellsAt t [ ( -10, -10 ), ( -10, 10 ), ( 10, -10 ), ( 10, 10 ) ]))
 
         sameXZ ( x, _, z ) p =
             abs (x - Vec3.getX p.localPosition) < 0.5 && abs (z - Vec3.getZ p.localPosition) < 0.5
@@ -263,6 +332,10 @@ antiStudMismatches pf conn =
         notNextToTube =
             if List.isEmpty tubes then
                 []
+
+            else if oneWide then
+                -- A stud fits round a post, not into it.
+                List.filter (\p -> not (isOutside p) && List.any (\t -> isPost t && sameXZ t.position p) tubes) table
 
             else
                 List.filter (\p -> not (isOutside p) && not (List.any (\c -> sameXZ c p) acceptable)) table
@@ -369,7 +442,7 @@ tableFamily connType =
 
 
 {-| A table point lies on a geometric segment: on its line (within 1 LDU), within
-its extent (plus 1 LDU) and with its normal along the segment's axis.
+its extent (plus `boxTolerance`) and with its normal along the segment's axis.
 -}
 onSegment : Connector -> ConnectionPoint -> Bool
 onSegment g p =
@@ -386,7 +459,7 @@ onSegment g p =
         perp =
             Vec3.length (Vec3.sub offset (Vec3.scale along axis))
     in
-    abs (Vec3.dot (Vec3.normalize p.normal) axis) > 0.99 && perp < 1 && abs along <= g.length / 2 + 1
+    abs (Vec3.dot (Vec3.normalize p.normal) axis) > 0.99 && perp < 1 && abs along <= g.length / 2 + boxTolerance
 
 
 segmentMismatches : PartFacts -> PartConnectivity -> List ( String, String )
@@ -556,6 +629,36 @@ boxMismatches pf conn =
 
         first :: rest ->
             let
+                ( geoMin, geoMax ) =
+                    expectedBox pf
+
+                ( altMin, altMax ) =
+                    withSideStuds pf ( geoMin, geoMax )
+
+                gear =
+                    gearPitchRadius pf.file
+
+                -- The pitch radius applies to the faces across the gear's axis.
+                radial axis =
+                    gear
+                        |> Maybe.andThen
+                            (\( r, gearAxis ) ->
+                                if gearAxis == axis then
+                                    Nothing
+
+                                else
+                                    Just r
+                            )
+
+                pitchX =
+                    gear |> Maybe.map Tuple.first
+
+                pitchY =
+                    radial AxisY
+
+                pitchZ =
+                    radial AxisZ
+
                 union =
                     List.foldl
                         (\b acc ->
@@ -566,17 +669,24 @@ boxMismatches pf conn =
                         first
                         rest
 
-                ( geoMin, geoMax ) =
-                    expectedBox pf
+                -- A face matches the body's face or, where a side stud sticks
+                -- out, the stud's tip; a gear's faces across its axis may also
+                -- sit at its pitch radius.
+                faceOff get table body alt pitch =
+                    let
+                        near v =
+                            abs (get table - v) <= boxTolerance
+                    in
+                    not (near (get body) || near (get alt) || (pitch |> Maybe.map (\r -> abs (abs (get table) - r) <= boxTolerance) |> Maybe.withDefault False))
 
                 off =
-                    List.any (\d -> abs d > boxTolerance)
-                        [ Vec3.getX union.min - Vec3.getX geoMin
-                        , Vec3.getY union.min - Vec3.getY geoMin
-                        , Vec3.getZ union.min - Vec3.getZ geoMin
-                        , Vec3.getX union.max - Vec3.getX geoMax
-                        , Vec3.getY union.max - Vec3.getY geoMax
-                        , Vec3.getZ union.max - Vec3.getZ geoMax
+                    List.any identity
+                        [ faceOff Vec3.getX union.min geoMin altMin pitchX
+                        , faceOff Vec3.getY union.min geoMin altMin pitchY
+                        , faceOff Vec3.getZ union.min geoMin altMin pitchZ
+                        , faceOff Vec3.getX union.max geoMax altMax pitchX
+                        , faceOff Vec3.getY union.max geoMax altMax pitchY
+                        , faceOff Vec3.getZ union.max geoMax altMax pitchZ
                         ]
             in
             if off then
@@ -586,9 +696,16 @@ boxMismatches pf conn =
                         ++ " .. "
                         ++ tripleText (fromVec union.max)
                         ++ ", geometry "
-                        ++ tripleText (fromVec geoMin)
+                        ++ tripleText (fromVec altMin)
                         ++ " .. "
-                        ++ tripleText (fromVec geoMax)
+                        ++ tripleText (fromVec altMax)
+                        ++ (case gear of
+                                Just ( r, _ ) ->
+                                    " (gear: pitch radius " ++ num r ++ " also accepted across its axis)"
+
+                                Nothing ->
+                                    ""
+                           )
                   )
                 ]
 
@@ -613,6 +730,39 @@ expectedBox pf =
                 |> Maybe.withDefault minY
     in
     ( vec3 minX (min minY topOfStuds) minZ, toVec pf.bodyBox.max )
+
+
+{-| The box grown by 4 LDU along each side stud's own axis (a stud that does
+not face up), where the stud's tip sticks out of the body. Either the body's
+face or the tip is accepted, since some table boxes leave side studs out.
+-}
+withSideStuds : PartFacts -> ( Vec3, Vec3 ) -> ( Vec3, Vec3 )
+withSideStuds pf box =
+    ofKind Facts.Stud pf
+        |> List.filter (\s -> tripleY s.axis > -0.9)
+        |> List.foldl
+            (\s ( lo, hi ) ->
+                let
+                    tip =
+                        Vec3.add (toVec s.position) (Vec3.scale 4 (toVec s.axis))
+                in
+                ( vec3 (min (Vec3.getX lo) (Vec3.getX tip)) (min (Vec3.getY lo) (Vec3.getY tip)) (min (Vec3.getZ lo) (Vec3.getZ tip))
+                , vec3 (max (Vec3.getX hi) (Vec3.getX tip)) (max (Vec3.getY hi) (Vec3.getY tip)) (max (Vec3.getZ hi) (Vec3.getZ tip))
+                )
+            )
+            box
+
+
+{-| The pitch radius and axis of a gear or turntable (Data.gearParts): its box
+may sit at the pitch radius across the axis, so meshing gears placed at the
+sum of their pitch radii do not collide.
+-}
+gearPitchRadius : String -> Maybe ( Float, GearAxis )
+gearPitchRadius file =
+    Data.gearParts
+        |> List.filter (\g -> g.partFile == file)
+        |> List.head
+        |> Maybe.map (\g -> ( g.pitchRadius, g.axis ))
 
 
 

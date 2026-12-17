@@ -1,4 +1,4 @@
-module LDraw.PartGeometryFacts exposing (Connector, ConnectorKind(..), GearTeeth, PartFacts, Triple, facts)
+module LDraw.PartGeometryFacts exposing (Connector, ConnectorKind(..), GearTeeth, PartFacts, PartialTube, Triple, facts)
 
 {-| Connection facts measured from the real LDraw geometry of every curated part
 (visible and hidden), for CuratedGeometryTest. Positions are LDraw units in part
@@ -23,7 +23,8 @@ type alias Triple =
 
 
 {-| What a connection primitive is. `BarCandidate` is a plain 4 LDU radius
-cylinder, which may or may not be a bar.
+cylinder, which may or may not be a bar. `HollowStudBore` is the 4 LDU bore
+of a hollow stud, reported but not judged.
 -}
 type ConnectorKind
     = Stud
@@ -40,6 +41,7 @@ type ConnectorKind
     | Ball
     | BallSocket
     | BarCandidate
+    | HollowStudBore
 
 
 {-| One connector found in a part's geometry.
@@ -72,7 +74,18 @@ type alias PartFacts =
     , bodyBox : { min : Triple, max : Triple }
     , connectors : List Connector
     , gearTeeth : List GearTeeth
+    , partialTubes : List PartialTube
     , unresolved : List String
+    }
+
+
+{-| A partial (fractional) tube wall at an anti-stud spot, with the neighbour
+cells it faces as unit steps ( dx, dz ) (times 10 LDU); a whole tube faces all
+eight and is not listed.
+-}
+type alias PartialTube =
+    { position : Triple
+    , faces : List ( Int, Int )
     }
 
 
@@ -90,6 +103,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 24, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -106,6 +120,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -124,6 +139,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -144,6 +160,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -168,6 +185,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -196,6 +214,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -214,6 +233,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -235,6 +255,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -259,6 +280,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -295,6 +317,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -307,6 +330,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -323,6 +347,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -339,6 +364,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -359,6 +385,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -383,6 +410,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -411,6 +439,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -429,6 +458,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -450,6 +480,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -474,6 +505,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -504,6 +536,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -540,6 +573,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -578,6 +612,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -590,10 +625,10 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 24, 10 ) }
             , connectors =
                 [ { kind = AntiStud, position = ( 0, 24, -10 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3a.dat" }
-                , { kind = BarCandidate, position = ( 0, 12, -10 ), axis = ( 0, 1, 0 ), length = 16, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -606,10 +641,10 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 24, 10 ) }
             , connectors =
                 [ { kind = AntiStud, position = ( 0, 24, -10 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3a.dat" }
-                , { kind = BarCandidate, position = ( 0, 12, -10 ), axis = ( 0, 1, 0 ), length = 16, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -626,6 +661,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -644,6 +680,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -664,6 +701,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -682,6 +720,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -694,6 +733,7 @@ facts =
             , bodyBox = { min = ( -10, -15.6, -10 ), max = ( 10, 0, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -706,6 +746,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -718,6 +759,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -730,6 +772,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -742,6 +785,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -754,6 +798,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -20 ), max = ( 20, 8, 20 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -766,6 +811,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -20 ), max = ( 20, 8, 20 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -782,6 +828,7 @@ facts =
                 , { kind = AntiStud, position = ( 20, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -800,6 +847,7 @@ facts =
                 , { kind = AntiStud, position = ( 40, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -815,6 +863,7 @@ facts =
                 , { kind = Stud, position = ( 0, 10, -10 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -830,6 +879,7 @@ facts =
                 , { kind = Stud, position = ( 0, 10, -6 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -846,6 +896,7 @@ facts =
                 , { kind = Stud, position = ( 10, 10, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -864,6 +915,7 @@ facts =
                 , { kind = Stud, position = ( 10, 10, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -882,6 +934,7 @@ facts =
                 , { kind = Stud, position = ( 10, 10, -10 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -906,6 +959,7 @@ facts =
                 , { kind = Stud, position = ( 30, 10, -10 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -922,6 +976,7 @@ facts =
                 , { kind = Stud, position = ( 0, 30, -10 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -941,6 +996,7 @@ facts =
                 , { kind = Stud, position = ( 10, 30, -10 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -956,6 +1012,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -971,6 +1028,7 @@ facts =
                 , { kind = Stud, position = ( 0, 10, -14 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -989,6 +1047,7 @@ facts =
                 , { kind = Stud, position = ( 10, 10, -14 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1007,6 +1066,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1027,6 +1087,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1047,6 +1108,7 @@ facts =
                 , { kind = Stud, position = ( 10, 30, -14 ), axis = ( 0, 0, -1 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1067,6 +1129,7 @@ facts =
                 , { kind = Stud, position = ( 10, 8, 20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1079,6 +1142,7 @@ facts =
             , bodyBox = { min = ( -12.43, -12.43, -10 ), max = ( 12.43, 12.43, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol2.dat axlehole.dat" } ]
             , gearTeeth = [ { primitive = "tooth8.dat", count = 8 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1092,12 +1156,9 @@ facts =
             , connectors =
                 [ { kind = AxleHole, position = ( -0.2, -0.2, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol6.dat" }
                 , { kind = AxleHole, position = ( 0.2, 0.2, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol6.dat" }
-                , { kind = BarCandidate, position = ( 0, -10, 0 ), axis = ( 0, 0, 1 ), length = 9.5, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( -10, 0, 0 ), axis = ( 0, 0, 1 ), length = 9.5, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 10, 0, 0 ), axis = ( 0, 0, 1 ), length = 9.5, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 0, 10, 0 ), axis = ( 0, 0, 1 ), length = 9.5, primitive = "cyli r4" }
                 ]
             , gearTeeth = [ { primitive = "tooth16.dat", count = 16 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1110,6 +1171,7 @@ facts =
             , bodyBox = { min = ( -32.39, -32.39, -9.62 ), max = ( 32.39, 32.39, 9.63 ) }
             , connectors = []
             , gearTeeth = [ { primitive = "tooth24.dat", count = 24 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1128,6 +1190,7 @@ facts =
                 , { kind = AxleHole, position = ( 0, 20, 0 ), axis = ( 0, 0, 1 ), length = 15.6, primitive = "axlehol5.dat" }
                 ]
             , gearTeeth = [ { primitive = "tooth40.dat", count = 40 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1146,6 +1209,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 40 ), axis = ( 0, 1, 0 ), length = 20, primitive = "connhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1166,6 +1230,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 60 ), axis = ( 0, 1, 0 ), length = 20, primitive = "peghole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1188,6 +1253,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 80 ), axis = ( 0, 1, 0 ), length = 20, primitive = "beamhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1200,6 +1266,7 @@ facts =
             , bodyBox = { min = ( -19.5, -6, -6 ), max = ( 19.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 39, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1212,6 +1279,7 @@ facts =
             , bodyBox = { min = ( -39.5, -6, -6 ), max = ( 39.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 79, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1224,6 +1292,7 @@ facts =
             , bodyBox = { min = ( -59.5, -6, -6 ), max = ( 59.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 119, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1236,6 +1305,7 @@ facts =
             , bodyBox = { min = ( -79.5, -6, -6 ), max = ( 79.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 159, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1248,6 +1318,7 @@ facts =
             , bodyBox = { min = ( -9, -9, -10 ), max = ( 9, 9, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1263,6 +1334,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( 10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric5.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1278,6 +1350,7 @@ facts =
                 , { kind = PinMale, position = ( 10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1294,6 +1367,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( 20, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric6.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1309,6 +1383,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( -10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric4.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1324,6 +1399,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1336,6 +1412,7 @@ facts =
             , bodyBox = { min = ( -12.43, -12.43, -10 ), max = ( 12.43, 12.43, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol2.dat axlehole.dat" } ]
             , gearTeeth = [ { primitive = "tooth8a.dat", count = 8 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1351,6 +1428,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( -10, 0, 0 ), axis = ( 1, 0, 0 ), length = 40, primitive = "confric3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1363,6 +1441,7 @@ facts =
             , bodyBox = { min = ( -12.43, -12.43, -10 ), max = ( 12.43, 12.43, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axl4hol2.dat axl4hole.dat" } ]
             , gearTeeth = [ { primitive = "tooth8a.dat", count = 8 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1508,6 +1587,7 @@ facts =
                 , { kind = Stud, position = ( 30, 64, 130 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1525,6 +1605,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1542,6 +1623,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1557,6 +1639,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( 20, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric10.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1574,6 +1657,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "beamhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1592,6 +1676,7 @@ facts =
                 , { kind = Stud, position = ( 30, 24, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1604,6 +1689,7 @@ facts =
             , bodyBox = { min = ( -9, -10, -9 ), max = ( 9, 10, 9 ) }
             , connectors = [ { kind = PinHole, position = ( 0, 0, 0 ), axis = ( 0, 1, 0 ), length = 20, primitive = "connhole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1615,14 +1701,15 @@ facts =
             , bbox = { min = ( -76.75, -30, -76.75 ), max = ( 76.75, 10, 76.75 ) }
             , bodyBox = { min = ( -76.75, -30, -76.75 ), max = ( 76.75, 10, 76.75 ) }
             , connectors =
-                [ { kind = PinHole, position = ( -41, -20, -20 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
-                , { kind = PinHole, position = ( -41, -20, 0 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
-                , { kind = PinHole, position = ( -41, -20, 20 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
-                , { kind = PinHole, position = ( 41, -20, -20 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
-                , { kind = PinHole, position = ( 41, -20, 0 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
-                , { kind = PinHole, position = ( 41, -20, 20 ), axis = ( 1, 0, 0 ), length = 18, primitive = "connhol3.dat" }
+                [ { kind = PinHole, position = ( -40, -20, -20 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
+                , { kind = PinHole, position = ( -40, -20, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
+                , { kind = PinHole, position = ( -40, -20, 20 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
+                , { kind = PinHole, position = ( 40, -20, -20 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
+                , { kind = PinHole, position = ( 40, -20, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
+                , { kind = PinHole, position = ( 40, -20, 20 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connhol3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1638,6 +1725,7 @@ facts =
                 , { kind = Clip, position = ( 0, 36, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "clip1.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1658,6 +1746,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1674,6 +1763,7 @@ facts =
                 , { kind = Stud, position = ( -10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1691,6 +1781,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1706,6 +1797,7 @@ facts =
                 , { kind = AxleHole, position = ( 0, 34, 0 ), axis = ( 0, 1, 0 ), length = 4, primitive = "axlehol2.dat axlehol3.dat axlehole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1718,6 +1810,7 @@ facts =
             , bodyBox = { min = ( -20, -8, -8 ), max = ( 17, 8, 8 ) }
             , connectors = [ { kind = AxleMale, position = ( 8.5, 0, 0 ), axis = ( 1, 0, 0 ), length = 17, primitive = "axleend2.dat axlehol2.dat axlehol8.dat axlehol9.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1742,6 +1835,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1784,6 +1878,7 @@ facts =
                 , { kind = Stud, position = ( 90, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1796,6 +1891,7 @@ facts =
             , bodyBox = { min = ( -80, -11, -40 ), max = ( 80, 48, 40 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1812,6 +1908,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1824,6 +1921,7 @@ facts =
             , bodyBox = { min = ( -20, -20, -9 ), max = ( 20, 20, 3.95 ) }
             , connectors = [ { kind = Clip, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "clip4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1836,6 +1934,7 @@ facts =
             , bodyBox = { min = ( -4, 0, -4 ), max = ( 4, 80, 4 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, 40, 0 ), axis = ( 0, 1, 0 ), length = 80, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1848,6 +1947,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 24, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1863,6 +1963,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1878,6 +1979,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1893,6 +1995,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1905,6 +2008,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -20 ), max = ( 20, 8, 20 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1917,6 +2021,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1929,6 +2034,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1941,6 +2047,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1964,6 +2071,7 @@ facts =
                 , { kind = PinHole, position = ( 60, 0, 0 ), axis = ( 0, 1, 0 ), length = 20, primitive = "connhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1980,6 +2088,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( 20, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric6.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -1990,12 +2099,9 @@ facts =
             , category = "Technic"
             , bbox = { min = ( -19.5, -6, -6 ), max = ( 19.5, 6, 6 ) }
             , bodyBox = { min = ( -19.5, -6, -6 ), max = ( 19.5, 6, 6 ) }
-            , connectors =
-                [ { kind = AxleMale, position = ( -15.25, 0, 0 ), axis = ( 1, 0, 0 ), length = 8.5, primitive = "axleend2.dat axlehol2.dat axlehol8.dat" }
-                , { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 16, primitive = "axlehol2.dat axlehol8.dat" }
-                , { kind = AxleMale, position = ( 15.25, 0, 0 ), axis = ( 1, 0, 0 ), length = 8.5, primitive = "axleend2.dat axlehol2.dat axlehol8.dat" }
-                ]
+            , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 39, primitive = "axleend2.dat axlehol2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2008,6 +2114,7 @@ facts =
             , bodyBox = { min = ( -49.5, -6, -6 ), max = ( 49.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 99, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2020,6 +2127,7 @@ facts =
             , bodyBox = { min = ( -9, -9, -5 ), max = ( 9, 9, 5 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 10, primitive = "axl2hole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2032,6 +2140,7 @@ facts =
             , bodyBox = { min = ( -26, -26, -7 ), max = ( 26, 26, 3 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -3.5 ), axis = ( 0, 0, 1 ), length = 7, primitive = "axlehol5.dat" } ]
             , gearTeeth = [ { primitive = "toothb20.dat", count = 20 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2044,6 +2153,7 @@ facts =
             , bodyBox = { min = ( -26, -26, -7 ), max = ( 26, 26, 3 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -3.5 ), axis = ( 0, 0, 1 ), length = 7, primitive = "axlehol5.dat" } ]
             , gearTeeth = [ { primitive = "toothb20.dat", count = 20 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2054,11 +2164,9 @@ facts =
             , category = "Technic"
             , bbox = { min = ( -55, -8, -8 ), max = ( 52.5, 8, 8 ) }
             , bodyBox = { min = ( -55, -8, -8 ), max = ( 52.5, 8, 8 ) }
-            , connectors =
-                [ { kind = AxleMale, position = ( -46, 0, 0 ), axis = ( 1, 0, 0 ), length = 18, primitive = "axleend.dat axlehol2.dat axlehol8.dat axlehol9.dat" }
-                , { kind = AxleMale, position = ( 8.75, 0, 0 ), axis = ( 1, 0, 0 ), length = 87.5, primitive = "axleend2.dat axleho10.dat axleho12.dat axlehol2.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
-                ]
+            , connectors = [ { kind = AxleMale, position = ( -1.25, 0, 0 ), axis = ( 1, 0, 0 ), length = 107.5, primitive = "axleend.dat axleend2.dat axleho10.dat axleho12.dat axlehol2.dat axlehol3.dat axlehol8.dat axlehol9.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2072,13 +2180,10 @@ facts =
             , connectors =
                 [ { kind = AntiStud, position = ( -190, 0, 0 ), axis = ( -1, 0, 0 ), length = 0, primitive = "stud3a.dat" }
                 , { kind = AntiStud, position = ( 190, 0, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud3a.dat" }
-                , { kind = AxleMale, position = ( -164.6, 0, 0 ), axis = ( 1, 0, 0 ), length = 3.6, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
-                , { kind = AxleMale, position = ( -157.4, 0, 0 ), axis = ( 1, 0, 0 ), length = 3.6, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
-                , { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 304, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
-                , { kind = AxleMale, position = ( 157.4, 0, 0 ), axis = ( 1, 0, 0 ), length = 3.6, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
-                , { kind = AxleMale, position = ( 164.6, 0, 0 ), axis = ( 1, 0, 0 ), length = 3.6, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
+                , { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 332.8, primitive = "axleho10.dat axlehol3.dat axlehol8.dat axlehol9.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2091,6 +2196,7 @@ facts =
             , bodyBox = { min = ( -27, -27, -10 ), max = ( 27, 27, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol6.dat" } ]
             , gearTeeth = [ { primitive = "toothb12.dat", count = 20 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2103,6 +2209,7 @@ facts =
             , bodyBox = { min = ( -17, -17, -10 ), max = ( 17, 17, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axl2hole.dat" } ]
             , gearTeeth = [ { primitive = "toothb12.dat", count = 12 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2131,6 +2238,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 140 ), axis = ( 0, 1, 0 ), length = 20, primitive = "beamhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2148,6 +2256,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 10 ), axis = ( 0, 1, 0 ), length = 10, primitive = "beamhol2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2163,6 +2272,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2179,6 +2289,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 20 ), axis = ( 0, 1, 0 ), length = 20, primitive = "connhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2203,6 +2314,7 @@ facts =
                 , { kind = PinHole, position = ( 0, 0, 100 ), axis = ( 0, 1, 0 ), length = 20, primitive = "peghole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2223,6 +2335,7 @@ facts =
                 , { kind = PinHole, position = ( 40, 0, 80 ), axis = ( 0, 1, 0 ), length = 20, primitive = "beamhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2234,10 +2347,11 @@ facts =
             , bbox = { min = ( -36.52, -58.97, -20 ), max = ( 9, -4, 79.69 ) }
             , bodyBox = { min = ( -36.52, -58.97, -20 ), max = ( 9, -4, 79.69 ) }
             , connectors =
-                [ { kind = PinHole, position = ( 0, -50, -19 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
-                , { kind = PinHole, position = ( 0, -30, -19 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
+                [ { kind = PinHole, position = ( 0, -50, -10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
+                , { kind = PinHole, position = ( 0, -30, -10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2249,10 +2363,11 @@ facts =
             , bbox = { min = ( -9, -58.97, -20 ), max = ( 36.52, -4, 79.69 ) }
             , bodyBox = { min = ( -9, -58.97, -20 ), max = ( 36.52, -4, 79.69 ) }
             , connectors =
-                [ { kind = PinHole, position = ( 0, -50, -19 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
-                , { kind = PinHole, position = ( 0, -30, -19 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
+                [ { kind = PinHole, position = ( 0, -50, -10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
+                , { kind = PinHole, position = ( 0, -30, -10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2268,6 +2383,7 @@ facts =
                 , { kind = PinMale, position = ( 20, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2283,6 +2399,7 @@ facts =
                 , { kind = PinMale, position = ( 20, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2295,6 +2412,7 @@ facts =
             , bodyBox = { min = ( -12.7, -12.7, -20 ), max = ( 12.7, 12.7, 20 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -0.75 ), axis = ( 0, 0, 1 ), length = 38.5, primitive = "axl4hol2.dat axl4hol3.dat axl4hole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2313,6 +2431,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "studa.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2331,6 +2450,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2343,6 +2463,7 @@ facts =
             , bodyBox = { min = ( -32.39, -32.39, -9.62 ), max = ( 32.39, 32.39, 9.63 ) }
             , connectors = []
             , gearTeeth = [ { primitive = "tooth24.dat", count = 24 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2355,6 +2476,7 @@ facts =
             , bodyBox = { min = ( -32.98, -32.98, -8 ), max = ( 32.98, 32.98, 12 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 2 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
             , gearTeeth = [ { primitive = "tooth24b.dat", count = 24 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2367,6 +2489,7 @@ facts =
             , bodyBox = { min = ( -32.98, -32.98, -8 ), max = ( 32.98, 32.98, 12 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 2 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
             , gearTeeth = [ { primitive = "tooth24b.dat", count = 24 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2379,6 +2502,7 @@ facts =
             , bodyBox = { min = ( -32.98, -32.98, -8 ), max = ( 32.98, 32.98, 12 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 2 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
             , gearTeeth = [ { primitive = "tooth24a.dat", count = 24 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2396,6 +2520,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2408,6 +2533,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -20 ), max = ( 20, 8, 20 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4a.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2425,6 +2551,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2448,6 +2575,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2483,6 +2611,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2542,6 +2671,7 @@ facts =
                 , { kind = Stud, position = ( 150, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2554,6 +2684,7 @@ facts =
             , bodyBox = { min = ( -119.5, -6, -6 ), max = ( 119.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 239, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2578,6 +2709,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2590,6 +2722,7 @@ facts =
             , bodyBox = { min = ( -9.75, -5, -5 ), max = ( 9.75, 5, 21 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2605,6 +2738,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2617,6 +2751,7 @@ facts =
             , bodyBox = { min = ( -5.5, -14.5, -1.5 ), max = ( 5.5, 5.5, 1.5 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2634,6 +2769,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 100 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2651,6 +2787,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 100 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2663,6 +2800,7 @@ facts =
             , bodyBox = { min = ( -9, -9, -10 ), max = ( 9, 9, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol5.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2675,6 +2813,7 @@ facts =
             , bodyBox = { min = ( -99.5, -6, -6 ), max = ( 99.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 199, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2690,6 +2829,7 @@ facts =
                 , { kind = PinMale, position = ( -10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect8.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -2705,6 +2845,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3742,6 +3883,7 @@ facts =
                 , { kind = Stud, position = ( 310, 0, 310 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3771,6 +3913,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3783,6 +3926,7 @@ facts =
             , bodyBox = { min = ( -20, 2, -10 ), max = ( 20, 24, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3798,6 +3942,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3813,6 +3958,7 @@ facts =
                 , { kind = BarCandidate, position = ( -110, -17, 31 ), axis = ( 1, 0, 0 ), length = 312, primitive = "cyli r4" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3823,12 +3969,9 @@ facts =
             , category = "Train"
             , bbox = { min = ( -65, 0, -54 ), max = ( 65, 40, 20 ) }
             , bodyBox = { min = ( -65, 0, -54 ), max = ( 65, 40, 20 ) }
-            , connectors =
-                [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" }
-                , { kind = BarCandidate, position = ( -50, 16, -39 ), axis = ( 0, 0, 1 ), length = 18, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 50, 16, -39 ), axis = ( 0, 0, 1 ), length = 18, primitive = "cyli r4" }
-                ]
+            , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3844,6 +3987,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3859,6 +4003,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3874,6 +4019,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3886,6 +4032,7 @@ facts =
             , bodyBox = { min = ( -17.88, -18, -4 ), max = ( 17.88, 18, 3 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -2 ), axis = ( 0, 0, 1 ), length = 4, primitive = "axlehol2.dat axlehole.dat" } ]
             , gearTeeth = [ { primitive = "toothb14.dat", count = 14 } ]
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3898,6 +4045,7 @@ facts =
             , bodyBox = { min = ( -30, -30, -5 ), max = ( 30, 30, 5 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 10, primitive = "axlehol5.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3910,6 +4058,7 @@ facts =
             , bodyBox = { min = ( -30, -30, -5 ), max = ( 30, 30, 5 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 10, primitive = "axlehol5.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3922,6 +4071,7 @@ facts =
             , bodyBox = { min = ( -9, -9, -5 ), max = ( 9, 9, 5 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 10, primitive = "axl2hole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3934,6 +4084,7 @@ facts =
             , bodyBox = { min = ( -9, -9, -5 ), max = ( 9, 9, 5 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 10, primitive = "axl2hole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3951,6 +4102,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3968,6 +4120,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -3988,6 +4141,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4000,6 +4154,7 @@ facts =
             , bodyBox = { min = ( -69.5, -6, -6 ), max = ( 69.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 139, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4017,6 +4172,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4034,6 +4190,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4052,6 +4209,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4070,6 +4228,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4090,6 +4249,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4122,6 +4282,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( -1, -1 ), ( 0, -1 ), ( 1, -1 ) ] } ]
             , unresolved = []
             }
           )
@@ -4137,6 +4298,7 @@ facts =
                 , { kind = PinMaleFriction, position = ( 10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4149,6 +4311,7 @@ facts =
             , bodyBox = { min = ( -29.5, -6, -6 ), max = ( 29.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 59, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4161,6 +4324,7 @@ facts =
             , bodyBox = { min = ( -4, -38, -4 ), max = ( 4, 4, 4 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4173,6 +4337,7 @@ facts =
             , bodyBox = { min = ( -12.7, -12.7, -20 ), max = ( 12.7, 12.7, 20 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 0, 1 ), length = 40, primitive = "axlehol2.dat axlehole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4191,6 +4356,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4203,6 +4369,7 @@ facts =
             , bodyBox = { min = ( -12.81, -9.6, -12.81 ), max = ( 12.81, 9.6, 12.81 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 0 ), axis = ( 0, 1, 0 ), length = 15, primitive = "axlehol2.dat axlehol6.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4215,6 +4382,7 @@ facts =
             , bodyBox = { min = ( -79.5, -8, -8 ), max = ( 80, 8, 8 ) }
             , connectors = [ { kind = AxleMale, position = ( -0.75, 0, 0 ), axis = ( 1, 0, 0 ), length = 157.5, primitive = "axleend2.dat axlehol2.dat axlehol8.dat axlehol9.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4230,6 +4398,7 @@ facts =
                 , { kind = AxleHole, position = ( 0, 0, 20 ), axis = ( 0, 1, 0 ), length = 20, primitive = "axlehol2.dat axlehol5.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4242,6 +4411,7 @@ facts =
             , bodyBox = { min = ( -89.5, -6, -6 ), max = ( 89.5, 6, 6 ) }
             , connectors = [ { kind = AxleMale, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 179, primitive = "axleend2.dat axlehol8.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4257,6 +4427,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4272,6 +4443,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4293,6 +4465,7 @@ facts =
                 , { kind = AntiStud, position = ( 20, 8, 20 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4308,6 +4481,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4320,6 +4494,7 @@ facts =
             , bodyBox = { min = ( -16, -16, -3 ), max = ( 16, 16, 7 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 3.5 ), axis = ( 0, 0, 1 ), length = 7, primitive = "axlehol6.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4332,6 +4507,7 @@ facts =
             , bodyBox = { min = ( -18, -8, -8 ), max = ( 20, 8, 8 ) }
             , connectors = [ { kind = PinMaleFriction, position = ( 10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "confric4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4344,6 +4520,7 @@ facts =
             , bodyBox = { min = ( -17.7, -17.7, -10 ), max = ( 17.7, 17.7, 10 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -0.5 ), axis = ( 0, 0, 1 ), length = 19, primitive = "axl3ho10.dat axl3hol2.dat axl3hol8.dat axl3hol9.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4359,6 +4536,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4375,6 +4553,7 @@ facts =
                 , { kind = AntiStud, position = ( 20, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4387,6 +4566,7 @@ facts =
             , bodyBox = { min = ( -39.5, -8, -8 ), max = ( 40, 8, 8 ) }
             , connectors = [ { kind = AxleMale, position = ( -0.75, 0, 0 ), axis = ( 1, 0, 0 ), length = 77.5, primitive = "axleend2.dat axlehol2.dat axlehol8.dat axlehol9.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4406,6 +4586,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4437,6 +4618,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, -10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4449,6 +4631,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4o.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4460,14 +4643,11 @@ facts =
             , bbox = { min = ( -29, -4, -27 ), max = ( 29, 29, 27 ) }
             , bodyBox = { min = ( -29, -4, -27 ), max = ( 29, 29, 27 ) }
             , connectors =
-                [ { kind = BarCandidate, position = ( -10, 2, -10 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( -10, 2, 10 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 10, 2, -10 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 10, 2, 10 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
-                , { kind = PinHole, position = ( -20, 20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "connhole.dat" }
+                [ { kind = PinHole, position = ( -20, 20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "connhole.dat" }
                 , { kind = PinHole, position = ( 20, 20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "connhole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4479,10 +4659,11 @@ facts =
             , bbox = { min = ( -36.8, -29, -36.8 ), max = ( 36.8, 10, 36.8 ) }
             , bodyBox = { min = ( -36.8, -29, -36.8 ), max = ( 36.8, 10, 36.8 ) }
             , connectors =
-                [ { kind = PinHole, position = ( -20, -20, -9 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
-                , { kind = PinHole, position = ( 20, -20, -9 ), axis = ( 0, 0, 1 ), length = 2, primitive = "peghole.dat" }
+                [ { kind = PinHole, position = ( -20, -20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
+                , { kind = PinHole, position = ( 20, -20, 0 ), axis = ( 0, 0, 1 ), length = 20, primitive = "peghole.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4499,6 +4680,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4522,6 +4704,7 @@ facts =
                 , { kind = Stud, position = ( 34.64, 0, -20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4596,6 +4779,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 50 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4611,6 +4795,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4737,6 +4922,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 70 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4748,10 +4934,11 @@ facts =
             , bbox = { min = ( -20, -8, -8 ), max = ( 4, 8, 8 ) }
             , bodyBox = { min = ( -20, -8, -8 ), max = ( 0, 8, 8 ) }
             , connectors =
-                [ { kind = PinMale, position = ( -10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect.dat" }
+                [ { kind = PinMaleFriction, position = ( -10, 0, 0 ), axis = ( 1, 0, 0 ), length = 20, primitive = "connect.dat" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4764,6 +4951,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4779,6 +4967,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4791,6 +4980,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4803,6 +4993,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4815,6 +5006,7 @@ facts =
             , bodyBox = { min = ( -13, 0, -10.1 ), max = ( 10.1, 8, 13 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4827,6 +5019,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4839,6 +5032,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4851,6 +5045,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 8, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4871,6 +5066,7 @@ facts =
                 , { kind = WheelPin, position = ( 27, 5, 0 ), axis = ( 1, 0, 0 ), length = 14, primitive = "wpin2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4891,6 +5087,7 @@ facts =
                 , { kind = WheelPin, position = ( 27, 5, 0 ), axis = ( 1, 0, 0 ), length = 14, primitive = "wpin2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4919,6 +5116,7 @@ facts =
                 , { kind = WheelPin, position = ( 38, 5, 20 ), axis = ( 1, 0, 0 ), length = 12, primitive = "wpin.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4931,6 +5129,7 @@ facts =
             , bodyBox = { min = ( -10, -10, -8 ), max = ( 10, 10, 8 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, 0, 3 ), axis = ( 0, 0, 1 ), length = 10, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4943,6 +5142,7 @@ facts =
             , bodyBox = { min = ( -18, -18, -8 ), max = ( 18, 18, 8 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4955,6 +5155,7 @@ facts =
             , bodyBox = { min = ( -13, -13, -20 ), max = ( 13, 13, 8 ) }
             , connectors = [ { kind = PinHole, position = ( 0, 0, 4.25 ), axis = ( 0, 0, 1 ), length = 7.5, primitive = "wpinhol2.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4967,6 +5168,7 @@ facts =
             , bodyBox = { min = ( -25, -25, -14 ), max = ( 25, 25, 14 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4979,6 +5181,7 @@ facts =
             , bodyBox = { min = ( -30, -30, -14 ), max = ( 30, 30, 14 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -4991,6 +5194,7 @@ facts =
             , bodyBox = { min = ( -14, -14, -10 ), max = ( 14, 14, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5003,6 +5207,7 @@ facts =
             , bodyBox = { min = ( -19, -19, -8 ), max = ( 19, 19, 8 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5015,6 +5220,7 @@ facts =
             , bodyBox = { min = ( -21, -21, -17 ), max = ( 21, 21, 20 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, 10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axlehol2.dat axlehole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5027,6 +5233,7 @@ facts =
             , bodyBox = { min = ( -21, -21, -20 ), max = ( 21, 21, 20 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5039,6 +5246,7 @@ facts =
             , bodyBox = { min = ( -46, -46, -28 ), max = ( 46, 46, 17 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5051,6 +5259,7 @@ facts =
             , bodyBox = { min = ( -38, -38, -25 ), max = ( 38, 38, 25 ) }
             , connectors = [ { kind = AxleHole, position = ( 0, 0, -10 ), axis = ( 0, 0, 1 ), length = 20, primitive = "axl3hole.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5063,6 +5272,7 @@ facts =
             , bodyBox = { min = ( -54, -54, -27 ), max = ( 54, 54, 27 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5081,6 +5291,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5101,6 +5312,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5116,6 +5328,7 @@ facts =
                 , { kind = BarCandidate, position = ( 0, -23.56, -3.92 ), axis = ( 0, 0.6, -0.8 ), length = 9.2, primitive = "cyli r4" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5128,12 +5341,11 @@ facts =
             , bodyBox = { min = ( -20, -40, -20 ), max = ( 20, 8, 25 ) }
             , connectors =
                 [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" }
-                , { kind = BarCandidate, position = ( -16, 4, -16 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 16, 4, -16 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
                 , { kind = Stud, position = ( -10, 0, -10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 , { kind = Stud, position = ( 10, 0, -10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5146,10 +5358,11 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 24, 10 ) }
             , connectors =
                 [ { kind = AxleHole, position = ( 0, 15, 0 ), axis = ( 0, 1, 0 ), length = 6, primitive = "axlehol2.dat axlehol3.dat axlehole.dat" }
-                , { kind = BarCandidate, position = ( 0, 6, 0 ), axis = ( 0, 1, 0 ), length = 12, primitive = "cyli r4" }
+                , { kind = HollowStudBore, position = ( 0, 6, 0 ), axis = ( 0, 1, 0 ), length = 12, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5169,6 +5382,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud10.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5188,6 +5402,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud10.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5200,6 +5415,7 @@ facts =
             , bodyBox = { min = ( -4, 0, -4 ), max = ( 4, 60, 4 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, 30, 0 ), axis = ( 0, 1, 0 ), length = 60, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5215,6 +5431,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5231,6 +5448,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5246,6 +5464,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5258,6 +5477,7 @@ facts =
             , bodyBox = { min = ( -20, -15.6, -10 ), max = ( 20, 0, 10 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 0, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3a.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5270,6 +5490,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 48, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5282,6 +5503,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 72, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5298,6 +5520,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5317,6 +5540,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5328,8 +5552,8 @@ facts =
             , bbox = { min = ( -20, -4, -50 ), max = ( 20, 24, 10 ) }
             , bodyBox = { min = ( -20, 0, -50 ), max = ( 20, 24, 10 ) }
             , connectors =
-                [ { kind = BarCandidate, position = ( -10, 7.05, -20 ), axis = ( 0, 1, 0 ), length = 14.09, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 10, 7.05, -20 ), axis = ( 0, 1, 0 ), length = 14.09, primitive = "cyli r4" }
+                [ { kind = HollowStudBore, position = ( -10, 7.05, -20 ), axis = ( 0, 1, 0 ), length = 14.09, primitive = "cyli r4" }
+                , { kind = HollowStudBore, position = ( 10, 7.05, -20 ), axis = ( 0, 1, 0 ), length = 14.09, primitive = "cyli r4" }
                 , { kind = Stud, position = ( -10, 0, -40 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 , { kind = Stud, position = ( -10, 0, -20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 , { kind = Stud, position = ( -10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
@@ -5338,6 +5562,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5350,6 +5575,7 @@ facts =
             , bodyBox = { min = ( -10, -16, -20 ), max = ( 10, 0, 20 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5365,6 +5591,7 @@ facts =
                 , { kind = AntiStud, position = ( 0, 0, -10 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5385,6 +5612,7 @@ facts =
                 , { kind = AntiStud, position = ( 60, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5400,6 +5628,7 @@ facts =
                 , { kind = AntiStud, position = ( 10, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5415,6 +5644,7 @@ facts =
                 , { kind = AntiStud, position = ( 10, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5427,6 +5657,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -20 ), max = ( 20, 8, 20 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5442,6 +5673,7 @@ facts =
                 , { kind = AntiStud, position = ( 10, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5454,6 +5686,7 @@ facts =
             , bodyBox = { min = ( -16.5, 2, -7 ), max = ( 16.5, 41, -3 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5470,6 +5703,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5486,6 +5720,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5503,6 +5738,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5555,6 +5791,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5621,6 +5858,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5717,6 +5955,7 @@ facts =
                 , { kind = Stud, position = ( 70, 0, 50 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5797,6 +6036,7 @@ facts =
                 , { kind = Stud, position = ( 90, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -5891,6 +6131,7 @@ facts =
                 , { kind = Stud, position = ( 110, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6031,6 +6272,7 @@ facts =
                 , { kind = Stud, position = ( 110, 0, 50 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6215,6 +6457,7 @@ facts =
                 , { kind = Stud, position = ( 150, 0, 50 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6247,6 +6490,7 @@ facts =
                 , { kind = Stud, position = ( 90, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6516,6 +6760,7 @@ facts =
                 , { kind = Stud, position = ( 150, 0, 150 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6528,6 +6773,7 @@ facts =
             , bodyBox = { min = ( -10, -16, -10 ), max = ( 10, 0, 10 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 0, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud23d.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6545,6 +6791,7 @@ facts =
                 , { kind = Stud, position = ( 0, 8, 20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6557,6 +6804,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -20 ), max = ( 10, 24, 20 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6569,6 +6817,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 24, 10 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6584,6 +6833,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6600,6 +6850,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6612,6 +6863,7 @@ facts =
             , bodyBox = { min = ( -10, -16, -40 ), max = ( 10, 0, 40 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, -8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6624,6 +6876,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -30 ), max = ( 10, 24, 30 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6636,6 +6889,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -40 ), max = ( 10, 24, 40 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6651,6 +6905,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6668,6 +6923,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6683,6 +6939,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6695,6 +6952,7 @@ facts =
             , bodyBox = { min = ( -16.5, 2, -7 ), max = ( 16.5, 65, -3 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6707,6 +6965,7 @@ facts =
             , bodyBox = { min = ( -20, 0, -10 ), max = ( 20, 24, 10 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 24, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6723,6 +6982,7 @@ facts =
                 , { kind = AntiStud, position = ( 20, 24, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6739,6 +6999,7 @@ facts =
                 , { kind = AntiStud, position = ( 20, 24, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud3.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6758,6 +7019,7 @@ facts =
                 , { kind = Stud, position = ( 50, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6775,6 +7037,7 @@ facts =
                 , { kind = Stud, position = ( 30, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6787,6 +7050,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -50 ), max = ( 10, 48, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 8, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6799,10 +7063,11 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 24, 10 ) }
             , connectors =
                 [ { kind = AxleHole, position = ( 0, 13, 0 ), axis = ( 0, 1, 0 ), length = 10, primitive = "axl3ho10.dat axl3hol2.dat axl3hol3.dat axl3hol8.dat axl3hol9.dat" }
-                , { kind = BarCandidate, position = ( 0, 4, 0 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
+                , { kind = HollowStudBore, position = ( 0, 4, 0 ), axis = ( 0, 1, 0 ), length = 8, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6818,6 +7083,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6833,6 +7099,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6850,6 +7117,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 10 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud6a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6865,6 +7133,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6876,12 +7145,13 @@ facts =
             , bbox = { min = ( -10, -6, -28 ), max = ( 10, 10, 10 ) }
             , bodyBox = { min = ( -10, -6, -28 ), max = ( 10, 10, 10 ) }
             , connectors =
-                [ { kind = BarCandidate, position = ( 0, 2, -20 ), axis = ( 1, 0, 0 ), length = 8, primitive = "cyli r4" }
+                [ { kind = HollowStudBore, position = ( 0, 2, -20 ), axis = ( 1, 0, 0 ), length = 8, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 , { kind = Stud, position = ( -4, 2, -20 ), axis = ( -1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 , { kind = Stud, position = ( 4, 2, -20 ), axis = ( 1, 0, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6894,6 +7164,7 @@ facts =
             , bodyBox = { min = ( -10, -10, -10 ), max = ( 10, 8, 10 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, -6, 0 ), axis = ( 0, 0, 1 ), length = 8, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6906,6 +7177,7 @@ facts =
             , bodyBox = { min = ( -10, -10, -10 ), max = ( 10, 8, 10 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, -6, 0 ), axis = ( 0, 0, 1 ), length = 8, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6923,6 +7195,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6935,6 +7208,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -18 ), max = ( 10, 24, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6951,6 +7225,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6966,6 +7241,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6981,6 +7257,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -6996,6 +7273,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7012,6 +7290,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7024,6 +7303,7 @@ facts =
             , bodyBox = { min = ( -11, -4, -11.47 ), max = ( 11, 2, 11.91 ) }
             , connectors = []
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7044,6 +7324,7 @@ facts =
                 , { kind = Stud, position = ( 20, 0, -20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7077,6 +7358,7 @@ facts =
                 , { kind = Stud, position = ( 40, 0, 40 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7092,6 +7374,7 @@ facts =
                 , { kind = BarCandidate, position = ( 0, -127, 0 ), axis = ( 0, 1, 0 ), length = 6, primitive = "cyli r4" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7104,6 +7387,7 @@ facts =
             , bodyBox = { min = ( -43.95, -151, -44 ), max = ( 43.95, 8, 44 ) }
             , connectors = [ { kind = AntiStud, position = ( 0, 8, 0 ), axis = ( 0, 1, 0 ), length = 0, primitive = "stud4.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7120,6 +7404,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7135,6 +7420,7 @@ facts =
                 , { kind = BarCandidate, position = ( 0, -44, 0 ), axis = ( 0, 1, 0 ), length = 80, primitive = "cyli r4" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7147,6 +7433,7 @@ facts =
             , bodyBox = { min = ( -10, 0, -10 ), max = ( 10, 144, 10 ) }
             , connectors = [ { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7164,6 +7451,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7181,6 +7469,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7196,6 +7485,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7227,6 +7517,7 @@ facts =
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7239,6 +7530,7 @@ facts =
             , bodyBox = { min = ( -11, -7.3, -4 ), max = ( 11, 31, 4 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, 17.7, 0 ), axis = ( 0, 1, 0 ), length = 22.6, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7250,11 +7542,12 @@ facts =
             , bbox = { min = ( -8, -4, -8 ), max = ( 8, 40, 8 ) }
             , bodyBox = { min = ( -8, 0, -8 ), max = ( 8, 40, 8 ) }
             , connectors =
-                [ { kind = BarCandidate, position = ( 0, 10, 0 ), axis = ( 0, 1, 0 ), length = 16, primitive = "cyli r4" }
-                , { kind = BarCandidate, position = ( 0, 27, 0 ), axis = ( 0, 1, 0 ), length = 14, primitive = "cyli r4" }
+                [ { kind = BarCandidate, position = ( 0, 27, 0 ), axis = ( 0, 1, 0 ), length = 14, primitive = "cyli r4" }
+                , { kind = HollowStudBore, position = ( 0, 10, 0 ), axis = ( 0, 1, 0 ), length = 16, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7275,6 +7568,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( 0, 1 ), ( 1, -1 ), ( 1, 0 ), ( 1, 1 ) ] }, { position = ( 0, 8, 0 ), faces = [ ( -1, -1 ), ( -1, 1 ), ( 0, -1 ), ( 0, 1 ), ( 1, -1 ), ( 1, 0 ), ( 1, 1 ) ] } ]
             , unresolved = []
             }
           )
@@ -7295,6 +7589,7 @@ facts =
                 , { kind = Stud, position = ( -10, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, 1 ) ] }, { position = ( 0, 8, 0 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, -1 ), ( 0, 1 ), ( 1, -1 ), ( 1, 1 ) ] } ]
             , unresolved = []
             }
           )
@@ -7308,13 +7603,14 @@ facts =
             , connectors =
                 [ { kind = AntiStud, position = ( 0, 2.72, -60 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2s.dat" }
                 , { kind = AntiStud, position = ( 0, 13, -40 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2s.dat" }
-                , { kind = BarCandidate, position = ( 0, 6.5, -40 ), axis = ( 0, 1, 0 ), length = 13, primitive = "cyli r4" }
+                , { kind = HollowStudBore, position = ( 0, 6.5, -40 ), axis = ( 0, 1, 0 ), length = 13, primitive = "cyli r4" }
                 , { kind = Stud, position = ( 0, 0, -60 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 , { kind = Stud, position = ( 0, 0, -40 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud2a.dat" }
                 , { kind = Stud, position = ( 0, 8, -20 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 , { kind = Stud, position = ( 0, 8, 0 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7327,6 +7623,7 @@ facts =
             , bodyBox = { min = ( -11, -7.3, -4 ), max = ( 11, 31, 4 ) }
             , connectors = [ { kind = BarCandidate, position = ( 0, 17.7, 0 ), axis = ( 0, 1, 0 ), length = 22.6, primitive = "cyli r4" } ]
             , gearTeeth = []
+            , partialTubes = []
             , unresolved = []
             }
           )
@@ -7347,6 +7644,7 @@ facts =
                 , { kind = Stud, position = ( 10, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( 0, 1 ), ( 1, -1 ), ( 1, 0 ), ( 1, 1 ) ] }, { position = ( 0, 8, 0 ), faces = [ ( -1, -1 ), ( -1, 1 ), ( 0, -1 ), ( 0, 1 ), ( 1, -1 ), ( 1, 0 ), ( 1, 1 ) ] } ]
             , unresolved = []
             }
           )
@@ -7367,6 +7665,7 @@ facts =
                 , { kind = Stud, position = ( -10, 0, 30 ), axis = ( 0, -1, 0 ), length = 0, primitive = "stud.dat" }
                 ]
             , gearTeeth = []
+            , partialTubes = [ { position = ( 0, 8, -20 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, 1 ) ] }, { position = ( 0, 8, 0 ), faces = [ ( -1, -1 ), ( -1, 0 ), ( -1, 1 ), ( 0, -1 ), ( 0, 1 ), ( 1, -1 ), ( 1, 1 ) ] } ]
             , unresolved = []
             }
           )

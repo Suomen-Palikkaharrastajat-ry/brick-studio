@@ -18,6 +18,14 @@
 // one connector spanning them. `--inventory` prints every subfile name the
 // bundles use with its classification instead, as JSON.
 //
+// Heuristics on top of the primitives (see connectorsOf and barCandidates):
+// a pin end with `confricrib*` ribs on it is a friction pin; a pin hole grows
+// over the plain radius-6 (and radius-8 counterbore) cylinders on its line; axle pieces of one class
+// less than 4 LDU apart are one axle (notched shafts); `axleho12` is filler;
+// a bar candidate is a full radius-4 cylinder that is not the bore of a hollow
+// stud (reported as HollowStudBore), the body of a stud3 post, a gear's or
+// turntable's lightening hole or the inside of a wheel-pin hole.
+//
 // Run it through `make part-geometry-facts`, which also elm-formats the output.
 
 import { execFileSync } from 'node:child_process'
@@ -91,6 +99,7 @@ function parseBundle(text) {
   const files = new Map()
   let current = null
   let first = null
+  let description = ''
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
     const m = /^0\s+FILE\s+(.+)$/.exec(line)
@@ -100,9 +109,13 @@ function parseBundle(text) {
       files.set(current, [])
       continue
     }
-    if (current && line) files.get(current).push(line)
+    if (current && line) {
+      // The root file's first comment line is the part's description.
+      if (current === first && !description && files.get(current).length === 0 && /^0\s/.test(line)) description = line.replace(/^0\s+/, '')
+      files.get(current).push(line)
+    }
   }
-  return { files, root: first }
+  return { files, root: first, description }
 }
 
 // A 3x4 affine matrix as [a b c x; d e f y; g h i z] in row-major order.
@@ -198,6 +211,8 @@ function flattenPart(bundle) {
   const resolve = makeResolver(bundle.files)
   const localBox = localBoxes(resolve)
   const instances = []
+  // Friction ribs (confricrib*.dat) mark the pin end they sit on.
+  const frictionMarks = []
   const used = new Map()
   const unresolved = new Set()
   // `box` covers all geometry; `body` leaves out the studs' own geometry.
@@ -227,6 +242,7 @@ function flattenPart(bundle) {
         used.set(ref.name, (used.get(ref.name) ?? 0) + 1)
         const prim = collect ? primitiveOf(ref.name) : null
         if (prim) instances.push({ prim, name: ref.name, matrix: total, local: localBox(ref.name) })
+        if (collect && /^confricrib\d*\.dat$/.test(ref.name)) frictionMarks.push(apply(total, [0, 0, 0]))
         walk(ref.name, total, collect && !prim, depth + 1, inStud || prim?.kind === 'Stud')
       } else if (type === '2' || type === '3' || type === '4' || type === '5') {
         const count = type === '3' ? 3 : type === '4' ? 4 : 2
@@ -239,7 +255,7 @@ function flattenPart(bundle) {
     }
   }
   walk(bundle.root, IDENTITY, true, 0)
-  return { instances, used, unresolved: [...unresolved], box, body: body ?? box, resolve }
+  return { instances, frictionMarks, used, unresolved: [...unresolved], box, body: body ?? box, resolve }
 }
 
 // ── Connectors from primitive instances ─────────────────────────────────────
@@ -311,7 +327,67 @@ function mergeSegments(segments, gap = 1) {
   }))
 }
 
-function connectorsOf(flat) {
+// Distance of point `p` from the line through `g.position` along `g.axis`, and
+// its coordinate along that line.
+function lineOffset(g, p) {
+  const off = sub(p, g.position)
+  const along = dot(off, g.axis)
+  return { along, perp: len(sub(off, scale(g.axis, along))) }
+}
+
+const parallel = (u, v) => Math.abs(Math.abs(dot(u, v)) - 1) < 1e-3
+
+// The gap (LDU, 0 when they overlap) between a segment `s` (a, b) and the
+// extent of connector `g` along g's line, or null when `s` is off that line.
+function gapAlong(g, s) {
+  if (!parallel(g.axis, s.dir)) return null
+  const pa = lineOffset(g, s.a)
+  const pb = lineOffset(g, s.b)
+  if (pa.perp > 0.5 || pb.perp > 0.5) return null
+  const lo = Math.min(pa.along, pb.along)
+  const hi = Math.max(pa.along, pb.along)
+  return Math.max(0, lo - g.length / 2, -g.length / 2 - hi)
+}
+
+// Grow connector `g` along its line over the segments it touches (gap <= 1),
+// repeatedly, so a chain of cylinders is followed.
+function growOver(g, segments) {
+  let t0 = -g.length / 2
+  let t1 = g.length / 2
+  const used = new Set()
+  let grown = true
+  while (grown) {
+    grown = false
+    segments.forEach((s, i) => {
+      if (used.has(i) || !parallel(g.axis, s.dir)) return
+      const pa = lineOffset(g, s.a)
+      const pb = lineOffset(g, s.b)
+      if (pa.perp > 0.5 || pb.perp > 0.5) return
+      const lo = Math.min(pa.along, pb.along)
+      const hi = Math.max(pa.along, pb.along)
+      if (lo > t1 + 1 || hi < t0 - 1) return
+      used.add(i)
+      t0 = Math.min(t0, lo)
+      t1 = Math.max(t1, hi)
+      grown = true
+    })
+  }
+  return { ...g, position: add(g.position, scale(g.axis, (t0 + t1) / 2)), length: t1 - t0 }
+}
+
+// Re-merge already merged groups of one class whose extents are less than
+// `gap` apart (an axle drawn in pieces around its notches).
+function mergeGroups(groups, gap) {
+  const segs = groups.map((g) => ({
+    a: add(g.center, scale(g.axis, -g.length / 2)),
+    b: add(g.center, scale(g.axis, g.length / 2)),
+    dir: g.axis,
+    inner: g.members,
+  }))
+  return mergeSegments(segs, gap).map((g) => ({ ...g, members: g.members.flatMap((m) => m.inner) }))
+}
+
+function connectorsOf(flat, cylinders) {
   const out = []
   const byKind = (k) => flat.instances.filter((i) => i.prim.kind === k)
   const point = (kind, inst, position, axis, length = 0) => out.push({ kind, position, axis, length, primitive: inst.name })
@@ -323,39 +399,92 @@ function connectorsOf(flat) {
   for (const inst of byKind('AntiStud')) {
     const minY = inst.local ? inst.local.min[1] : -4
     const p = apply(inst.matrix, [0, minY, 0])
-    if (!anti.some((q) => len(sub(q.position, p)) < 0.5)) anti.push({ kind: 'AntiStud', position: p, axis: norm(applyDir(inst.matrix, [0, -1, 0])), length: 0, primitive: inst.name })
+    const partial = /^(\d+)-(\d+)stud4/.exec(inst.name)
+    const faces = partial ? facingCells(inst.matrix, Number(partial[1]) / Number(partial[2])) : null
+    const same = anti.find((q) => len(sub(q.position, p)) < 0.5)
+    if (!same) anti.push({ kind: 'AntiStud', position: p, axis: norm(applyDir(inst.matrix, [0, -1, 0])), length: 0, primitive: inst.name, faces })
+    else if (same.faces) same.faces = faces ? [...new Set([...same.faces, ...faces])] : null
   }
   out.push(...anti)
 
-  for (const g of mergeSegments(byKind('PinHole').map((inst) => ({ ...segmentOf(inst), inst })), 17)) {
-    out.push({ kind: 'PinHole', position: g.center, axis: g.axis, length: g.length, primitive: primitiveList(g) })
-  }
   const axleSegs = [...byKind('AxleProfile'), ...byKind('AxleEnd')].map((inst) => ({ ...segmentOf(inst), inst }))
-  for (const g of mergeSegments(axleSegs)) {
-    // Axle bodies are drawn with axle ends and the outer perimeter or base
-    // surface (axlehol8, axleho10); holes never use those.
-    const male = g.members.some((m) => m.inst.prim.kind === 'AxleEnd' || /^(axlehol8|axleho10)\.dat$/.test(m.inst.name))
-    out.push({ kind: male ? 'AxleMale' : 'AxleHole', position: g.center, axis: g.axis, length: g.length, primitive: primitiveList(g) })
-  }
+  // Axle bodies are drawn with axle ends and the outer perimeter or base
+  // surface (axlehol8, axleho10); holes never use those. axleho12 is filler
+  // next to either, so a run of axleho12 alone is no connector.
+  const isMale = (g) => g.members.some((m) => m.inst.prim.kind === 'AxleEnd' || /^(axlehol8|axleho10)\.dat$/.test(m.inst.name))
+  const axleGroups = mergeSegments(axleSegs).filter((g) => !g.members.every((m) => m.inst.name === 'axleho12.dat'))
+  const axles = [
+    ...mergeGroups(axleGroups.filter(isMale), 4).map((g) => ({ g, kind: 'AxleMale' })),
+    ...mergeGroups(axleGroups.filter((g) => !isMale(g)), 4).map((g) => ({ g, kind: 'AxleHole' })),
+  ]
+  for (const { g, kind } of axles) out.push({ kind, position: g.center, axis: g.axis, length: g.length, primitive: primitiveList(g) })
+
+  const pins = []
   for (const k of ['PinMale', 'PinMaleFriction', 'WheelPin']) {
     for (const inst of byKind(k)) {
       const s = segmentOf(inst)
-      out.push({ kind: k, position: scale(add(s.a, s.b), 0.5), axis: s.dir, length: len(sub(s.b, s.a)), primitive: inst.name })
+      const pin = { kind: k, position: scale(add(s.a, s.b), 0.5), axis: s.dir, length: len(sub(s.b, s.a)), primitive: inst.name }
+      // Friction ribs on a plain pin end make it a friction pin.
+      if (k === 'PinMale' && flat.frictionMarks.some((p) => {
+        const o = lineOffset(pin, p)
+        return o.perp < 1 && Math.abs(o.along) <= pin.length / 2 + 2
+      })) pin.kind = 'PinMaleFriction'
+      pins.push(pin)
     }
   }
+  out.push(...pins)
+
+  // Pin holes: the primitives, merged along their line, then grown over the
+  // plain radius-6 cylinders (and radius-8 counterbores) that continue them
+  // (a hole drawn as a short peghole.dat rim plus a raw cylinder), except
+  // cylinders on a pin or axle.
+  const males = [...pins, ...out.filter((c) => c.kind === 'AxleMale')]
+  const r6 = cylinders.filter((s) => (s.radius === 6 || s.radius === 8) && !males.some((m) => {
+    const gap = gapAlong(m, s)
+    return gap !== null && gap < 0.5
+  }))
+  for (const g of mergeSegments(byKind('PinHole').map((inst) => ({ ...segmentOf(inst), inst })), 17)) {
+    const hole = growOver({ kind: 'PinHole', position: g.center, axis: g.axis, length: g.length, primitive: primitiveList(g) }, r6)
+    out.push(hole)
+  }
+
   for (const k of ['Clip', 'ClickHinge', 'HingeFinger', 'Ball', 'BallSocket']) {
     for (const inst of byKind(k)) point(k, inst, apply(inst.matrix, [0, 0, 0]), norm(applyDir(inst.matrix, [0, -1, 0])))
   }
   return out
 }
 
+// The neighbour cells (unit steps (dx, dz), as "dx,dz") a partial tube wall
+// (n-dstud4.dat: the arc from local +X towards local +Z) faces, ends included.
+function facingCells(m, fraction) {
+  const cells = new Set()
+  const steps = Math.max(8, Math.ceil(fraction * 360))
+  for (let k = 0; k <= steps; k++) {
+    const t = 2 * Math.PI * fraction * (k / steps)
+    const w = applyDir(m, [Math.cos(t), 0, Math.sin(t)])
+    const a = (Math.atan2(w[2], w[0]) * 180) / Math.PI
+    const nearest = Math.round(a / 45) * 45
+    if (Math.abs(a - nearest) < 2) cells.add(`${Math.round(Math.cos((nearest * Math.PI) / 180))},${Math.round(Math.sin((nearest * Math.PI) / 180))}`)
+  }
+  return [...cells]
+}
+
+// Partial tubes with the neighbour cells their wall faces (a full tube faces
+// all of them and is not listed).
+function partialTubes(connectors) {
+  return connectors
+    .filter((c) => c.kind === 'AntiStud' && c.faces && c.faces.length < 8)
+    .map((c) => ({ position: c.position, faces: [...c.faces].sort() }))
+}
+
 function primitiveList(group) {
   return [...new Set(group.members.map((m) => m.inst.name))].sort().join(' ')
 }
 
-// Bar candidates: plain 4 LDU radius cylinders outside any connector (bars
-// have no primitive of their own). Low confidence; reported, not tested.
-function barCandidates(flat, bundle) {
+// Plain full or partial cylinders (n-dcyli.dat, n-dcylo.dat) of radius 4 to 10 outside any
+// connection primitive, as segments with their radius and the angles (in
+// 10° bins around their axis) they cover.
+function plainCylinders(flat, bundle) {
   const resolve = flat.resolve
   const segs = []
   const walk = (name, m, depth) => {
@@ -366,12 +495,15 @@ function barCandidates(flat, bundle) {
       const ref = parseRef(line)
       const total = mul(m, ref.matrix)
       if (primitiveOf(ref.name) || AUXILIARY.test(ref.name) || GROUPS.test(ref.name)) continue
-      if (/^(48\/)?\d+-\d+cyli\.dat$/.test(ref.name)) {
+      const cyl = /^(?:48\/)?(\d+)-(\d+)cyl([io])\.dat$/.exec(ref.name)
+      if (cyl) {
         const rx = len(applyDir(total, [1, 0, 0]))
         const rz = len(applyDir(total, [0, 0, 1]))
         const h = len(applyDir(total, [0, 1, 0]))
-        if (Math.abs(rx - 4) < 0.05 && Math.abs(rz - 4) < 0.05 && h >= 2) {
-          segs.push({ a: apply(total, [0, 0, 0]), b: apply(total, [0, 1, 0]), dir: canonicalAxis(norm(applyDir(total, [0, 1, 0]))), inst: { name: ref.name } })
+        const radius = Math.round(rx)
+        if (Math.abs(rx - rz) < 0.05 && Math.abs(rx - radius) < 0.05 && radius >= 4 && radius <= 10 && h >= 1) {
+          const dir = canonicalAxis(norm(applyDir(total, [0, 1, 0])))
+          segs.push({ a: apply(total, [0, 0, 0]), b: apply(total, [0, 1, 0]), dir, radius, bins: angleBins(total, dir, Number(cyl[1]) / Number(cyl[2])), inst: { name: ref.name } })
         }
         continue
       }
@@ -379,9 +511,84 @@ function barCandidates(flat, bundle) {
     }
   }
   walk(bundle.root, IDENTITY, 0)
-  return mergeSegments(segs)
-    .filter((g) => g.length >= 6)
-    .map((g) => ({ kind: 'BarCandidate', position: g.center, axis: g.axis, length: g.length, primitive: 'cyli r4' }))
+  return segs
+}
+
+// The 10° bins around `dir` that a cylinder fraction (0..1, from local +X
+// towards local +Z) covers.
+function angleBins(m, dir, fraction) {
+  const helper = Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+  const e1 = norm(sub(helper, scale(dir, dot(helper, dir))))
+  const e2 = [dir[1] * e1[2] - dir[2] * e1[1], dir[2] * e1[0] - dir[0] * e1[2], dir[0] * e1[1] - dir[1] * e1[0]]
+  const bins = new Set()
+  const steps = Math.max(4, Math.ceil(fraction * 144))
+  for (let k = 0; k < steps; k++) {
+    const t = 2 * Math.PI * fraction * ((k + 0.5) / steps)
+    const w = applyDir(m, [Math.cos(t), 0, Math.sin(t)])
+    const a = Math.atan2(dot(w, e2), dot(w, e1))
+    bins.add(((Math.floor((a * 180) / Math.PI / 10) % 36) + 36) % 36)
+  }
+  return bins
+}
+
+// Bar candidates: radius-4 cylinders covering at least half the circle (bars
+// have no primitive of their own, and some are drawn half as cylinder, half
+// as polygons). Low confidence; reported, not tested. Left out: a partial
+// shell with a wider coaxial cylinder along it (a stepped buffer), the body of a
+// stud3 underside post, lightening holes of gears and turntables, and the
+// inside of a wheel-pin hole. The bore of a hollow stud is reported as
+// HollowStudBore (what a hollow stud holding a bar will be checked against).
+function barCandidates(cylinders, connectors, description, hasTeeth) {
+  const r4 = cylinders.filter((s) => s.radius === 4)
+  const wider = cylinders.filter((s) => s.radius > 4)
+  const groups = mergeSegments(r4).filter((g) => {
+    const own = coverage(g)
+    // A partial shell with a wider coaxial cylinder along most of it is a
+    // stepped body (a buffer), not a bar.
+    const stepped = wider.some((w) => {
+      const gap = gapAlong({ position: g.center, axis: g.axis, length: g.length }, w)
+      if (gap === null || gap > 0) return false
+      const ts = [w.a, w.b].map((p) => dot(sub(p, g.center), g.axis))
+      return Math.min(g.length / 2, Math.max(...ts)) - Math.max(-g.length / 2, Math.min(...ts)) > g.length / 2
+    })
+    return g.length >= 6 && (own === 36 || (own >= 18 && !stepped))
+  })
+  if (hasTeeth || /\b(gear|turntable)\b/i.test(description)) return []
+  const out = []
+  for (const g of groups) {
+    const c = { kind: 'BarCandidate', position: g.center, axis: g.axis, length: g.length, primitive: 'cyli r4' }
+    const seg = { a: add(g.center, scale(g.axis, -g.length / 2)), b: add(g.center, scale(g.axis, g.length / 2)), dir: g.axis }
+    const near = (k) => {
+      const gap = gapAlong({ ...k, length: k.length ?? 0 }, seg)
+      return gap !== null && gap <= 4.5
+    }
+    if (connectors.some((k) => k.kind === 'AntiStud' && k.primitive.startsWith('stud3') && near(k))) continue
+    if (connectors.some((k) => k.kind === 'PinHole' && k.primitive.includes('wpinhol') && near(k))) continue
+    const isHollowStud = (k) => (k.kind === 'Stud' && /^stud2a/.test(k.primitive)) || (k.kind === 'AntiStud' && /^stud2s/.test(k.primitive))
+    const hollow = connectors.some((k) => isHollowStud(k) && near(k))
+    out.push(hollow ? { ...c, kind: 'HollowStudBore' } : c)
+  }
+  return out
+}
+
+// How many 10° bins (of 36) the best-covered stretch of a merged radius-4
+// group covers (the members overlapping one member's extent).
+function coverage(g) {
+  const extOf = (m) => {
+    const ts = [m.a, m.b].map((p) => dot(sub(p, g.center), g.axis))
+    return [Math.min(...ts), Math.max(...ts)]
+  }
+  const pool = g.members
+  const ext = pool.map(extOf)
+  let best = 0
+  g.members.forEach((_, i) => {
+    const bins = new Set()
+    pool.forEach((m, j) => {
+      if (Math.min(ext[i][1], ext[j][1]) - Math.max(ext[i][0], ext[j][0]) > 0.25) for (const b of m.bins) bins.add(b)
+    })
+    best = Math.max(best, bins.size)
+  })
+  return best
 }
 
 function gearTeeth(flat) {
@@ -417,6 +624,7 @@ const ELM_KIND = {
   Ball: 'Ball',
   BallSocket: 'BallSocket',
   BarCandidate: 'BarCandidate',
+  HollowStudBore: 'HollowStudBore',
 }
 
 const sortKey = (c) => [c.kind, ...c.position.map((v) => Math.round(v * 100))].join(',')
@@ -444,13 +652,14 @@ function elmPart(p) {
         , bodyBox = { min = ${vec(body.min)}, max = ${vec(body.max)} }
         , connectors = [ ${conns.join('\n            , ')} ]
         , gearTeeth = [ ${teeth.join(', ')} ]
+        , partialTubes = [ ${p.partialTubes.map((t) => `{ position = ${vec(t.position)}, faces = [ ${t.faces.map((f) => `( ${f} )`).join(', ')} ] }`).join(', ')} ]
         , unresolved = [ ${p.unresolved.map((u) => JSON.stringify(u)).join(', ')} ]
         }
       )`
 }
 
 function elmModule(parts, label) {
-  return `module LDraw.PartGeometryFacts exposing (Connector, ConnectorKind(..), GearTeeth, PartFacts, Triple, facts)
+  return `module LDraw.PartGeometryFacts exposing (Connector, ConnectorKind(..), GearTeeth, PartFacts, PartialTube, Triple, facts)
 
 {-| Connection facts measured from the real LDraw geometry of every curated part
 (visible and hidden), for CuratedGeometryTest. Positions are LDraw units in part
@@ -475,7 +684,8 @@ type alias Triple =
 
 
 {-| What a connection primitive is. \`BarCandidate\` is a plain 4 LDU radius
-cylinder, which may or may not be a bar.
+cylinder, which may or may not be a bar. \`HollowStudBore\` is the 4 LDU bore
+of a hollow stud, reported but not judged.
 -}
 type ConnectorKind
     = Stud
@@ -492,6 +702,7 @@ type ConnectorKind
     | Ball
     | BallSocket
     | BarCandidate
+    | HollowStudBore
 
 
 {-| One connector found in a part's geometry.
@@ -524,7 +735,18 @@ type alias PartFacts =
     , bodyBox : { min : Triple, max : Triple }
     , connectors : List Connector
     , gearTeeth : List GearTeeth
+    , partialTubes : List PartialTube
     , unresolved : List String
+    }
+
+
+{-| A partial (fractional) tube wall at an anti-stud spot, with the neighbour
+cells it faces as unit steps ( dx, dz ) (times 10 LDU); a whole tube faces all
+eight and is not listed.
+-}
+type alias PartialTube =
+    { position : Triple
+    , faces : List ( Int, Int )
     }
 
 
@@ -569,7 +791,10 @@ export function analyse(dir) {
       inv.uses += count
       inv.parts.add(entry.file)
     }
-    const connectors = [...connectorsOf(flat), ...barCandidates(flat, bundle)].sort(compareConnectors)
+    const cylinders = plainCylinders(flat, bundle)
+    const found = connectorsOf(flat, cylinders)
+    const teeth = gearTeeth(flat)
+    const connectors = [...found, ...barCandidates(cylinders, found, bundle.description, teeth.length > 0)].sort(compareConnectors)
     parts.push({
       file: entry.file,
       hidden: !!entry.hidden,
@@ -578,7 +803,8 @@ export function analyse(dir) {
       box: flat.box,
       body: flat.body,
       connectors,
-      teeth: gearTeeth(flat),
+      teeth,
+      partialTubes: partialTubes(found),
       unresolved: flat.unresolved,
     })
   }

@@ -12,6 +12,15 @@ Conventions used below: "Conn" = `packages/brick-frame-simulator/src/LDraw/Conne
 
 | # | question | default if no answer | needed by |
 |---|---|---|---|
+
+> **User decisions (2026-12-17):**
+> - **D1:** investigate first: are 3003b/3004b/3005b/50945 real LDraw parts (official library or unofficial)? If they exist in LDraw, add them to brick-catalog `curated-parts.json` (hidden or visible as appropriate) so they're checkable. If not, list them explicitly as exceptions in brick-catalog (e.g. a documented legacy/exception list) rather than only in brick-studio. Report findings.
+> - **D2:** YES — add 94925, 32498, 32072 to brick-catalog curated-parts.json (and Gear.Detect 90° flag for knob wheel 32072).
+> - **D5:** treat the 3679/3680 offset as needing a fix — determine the correct mated pose from geometry so the top sits flush; add mated-pose test.
+> - **D6:** YES — implement a new connection type for hollow studs holding bars (e.g. `BarHole { diameter = 4 }` pairing with bars), applied to 4589, 59900, 3747b, 13547, 24201, 3062b, 85861, 43888, 64644 etc.
+> - **D9:** YES — merge conn-review into brick-studio main and push before the app phases.
+> - Others (D3, D4, D7, D8, D10): defaults.
+
 | D1 | Remove the unverifiable legacy table entries **3003b, 3004b, 3005b, 50945**? (no LDraw file in the catalog; 50945 is a clone of 50951; `Sails/Ingest.elm:420` lists 3005b/3004b) | keep them, listed in a `legacyAliases` allow-list with reason "not in LDraw library; kept for old saves"; no removal | P1 (allow-list), P2b/P6 (removal) |
 | D2 | Curate (add to brick-catalog `data/curated-parts.json`) **94925** (gear 16T reinforced), **32498** (gear 36T double bevel), **32072** (knob wheel)? Curating makes them checkable; 32072 meshing at 90° also needs a `Gear.Detect` flag. | keep table-only, legacy allow-list; no catalog change | P2b (catalog is a separate repo) |
 | D3 | **60601/60602** window glass are hidden in the catalog but used by brick-sails (`plotPartCategories`, starter islands `harbour-a/b`, `hub-a`, `Scenery.elm:324`). Unhide in the catalog, or drop them from sails? | unhide in brick-catalog (they render; decor without connections, already allow-listed in CGT) | P6b |
@@ -235,3 +244,21 @@ Optional: **brick-frame** (vendor at 3d3604d) bump only if it consumes Connectiv
 | coverage | 11 | — | — | 13547, 41769a, 41770a | 8 others | — |
 
 Phase agents should re-derive this from the live KM file rather than trust the table: a row may move between columns if a tool rule turns out not to clear it.
+
+---
+
+## P1 result
+
+- **KnownMismatches: 176 → 101 rows** (111 → 71 parts). 45 rows moved to the per-issue `CuratedGeometryTest.allowList` (all the by-design rows listed in P1, plus 15712/2555 bar-seat candidates); 30 rows cleared by tool rules; 9 rows remain with new evidence (18938 pin hole missing, the 32198/32198a/3650/3650b/3650c Z-only box rows, 99009/99010 boxes, and 4274/6587/89678 boxes whose geometry now shows the side-stud tip = the P2a fix). Remaining by issue: box differs 48, anti-stud not next to a tube 10, axle hole missing 9, clip count 8, stud missing 5, pin hole missing 4, pin hole extra 4, anti-stud missing 4, stud extra 3, axle hole extra 2, pin missing 1, pin friction differs 1 (4274), axle hole wrong type 1, axle extra 1.
+- **New tests:** allow-list entries must still occur; 4589's bore is a `HollowStudBore`; CCT: every `knownCatalogKeys` key resolves and is unique, every tabled curated part is listed, every key is curated or in `legacyEntries` (3003b, 3004b, 3005b, 50945, 32072, 32498, 94925, 3794, 3829, 6014), legacy entries stay non-curated, and every entry's `part` field equals its key except `knownKeyMismatches` = 32123, 32123a, 3829.
+
+**Deviations / things later phases must know:**
+- `HollowStudBore` (D6 = yes) is a distinct facts kind, emitted for r4 bores next to `stud2a`/`stud2s*` (4589, 59900, 3747b ×2, 4081b, 64644, 13547). CGT does not judge it yet; the phase that adds the bar-holder type should compare table points against it (presence + axis), like clips.
+- Bar candidates now need ≥ half an r4 circle (`cyli` or `cylo`) and drop partial shells with a wider coaxial cylinder along them (4022 buffers), stud3 post bodies, all candidates of gears/turntables (teeth or "Gear"/"Turntable" in the description) and wheel-pin hole interiors. 4079 was cleared by these rules (not allow-listed); 4624, 3829c01, 4000, 15712, 2555, 3711 bar rows are allow-listed.
+- Pin holes grow over coaxial r6 cylinders **and r8 counterbores** (99010 needed the counterbore). This moved 18938's holes to centre (±40,-20,{-20,0,20}) length 20 along X (X 30..50), not the ±41/len 18 the reports used: P2a should place the triple points at x = ±30, ±40, ±50.
+- Axle pieces of one class < 4 LDU apart merge: 32235's shaft is now one segment ±166.4, so its "axle missing" row cleared; the "axle extra" (±180) row stays for P2a.
+- Partial tubes: the facts gained `partialTubes` (facing neighbour cells per cut tube; 41769/41770/41769a/41770a/44570). Only the facing cells are required; any cell round a partial tube is accepted. 1-wide parts (X or Z extent ≤ 21) judge "not next to a tube" only on stud3 post spots (still catches 3794a/3794b/3829c01).
+- Box: side-stud tips (4 LDU along each non-upward stud's axis) are accepted, not required (parts whose table leaves side studs out stay clean). Gears **and turntables** (every `Data.gearParts` entry) accept the pitch radius *or* the geometry face across their axis, so P2a's 99009/99010/18938 boxes can use either. The simulator package's `elm.json` now also lists `../brick-frame-data/src` for `Data.gearParts`.
+- Hole/axle extent tolerance is 1.5 LDU (`boxTolerance`).
+- The P1 allow-list of non-curated table keys is `legacyEntries` in CuratedCoverageTest (P3 turns 3794/3829/6014 into aliases; D1/D2 work in P2b removes or curates the rest). `knownCatalogKeys` in Connectivity.elm is hand-kept next to the case; add a key there with every new entry.
+- Skipped: the optional raw-polygon underside detector (11477, 50950, 61678, 6005, 13547, 4286 stay manual for P2).

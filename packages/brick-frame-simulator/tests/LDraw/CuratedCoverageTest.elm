@@ -6,12 +6,19 @@ hand-made Connectivity.knownCatalogPart entry. Without one a part falls back to
 primitive extraction: no connections for parts without connector primitives, the
 default 1 x 1 brick box for drags and ground rest, anti-studs at tube positions
 and false axle holes from drawing primitives.
+
+The reverse direction is checked too: every key of the table
+(Connectivity.knownCatalogKeys) is a curated part (visible, hidden or moved,
+as listed in LDraw.PartGeometryFacts) or a reasoned `legacyEntries` entry, and
+every entry's `part` field names its own key.
+
 -}
 
 import Dict exposing (Dict)
 import Expect
-import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogPart)
+import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogKeys, knownCatalogPart)
 import LDraw.CuratedParts as CuratedParts
+import LDraw.PartGeometryFacts as Facts
 import Math.Vector3 as Vec3 exposing (vec3)
 import Test exposing (Test, describe, test)
 
@@ -34,6 +41,55 @@ allowList =
         , ( "48729a.dat", "pending chunk review (connection-points review chunk 4)" )
         , ( "64644.dat", "pending chunk review (connection-points review chunk 5)" )
         ]
+
+
+{-| Table keys that are not curated parts, with the reason they are kept.
+-}
+legacyEntries : Dict String String
+legacyEntries =
+    Dict.fromList
+        [ ( "3003b", "not in the curated catalog (no LDraw file found); kept for old saves (decision D1, investigated in P2b)" )
+        , ( "3004b", "not in the curated catalog (no LDraw file found); kept for old saves; brick-sails Ingest lists it (decision D1, investigated in P2b)" )
+        , ( "3005b", "not in the curated catalog (no LDraw file found); kept for old saves; brick-sails Ingest lists it (decision D1, investigated in P2b)" )
+        , ( "50945", "not in the curated catalog; a copy of 50951; kept for old saves (decision D1, investigated in P2b)" )
+        , ( "32072", "knob wheel: to be curated in brick-catalog (decision D2, P2b)" )
+        , ( "32498", "gear 36 tooth double bevel: to be curated in brick-catalog (decision D2, P2b)" )
+        , ( "94925", "gear 16 tooth reinforced: to be curated in brick-catalog (decision D2, P2b)" )
+        , ( "3794", "legacy name of the jumper plate 3794a/3794b; becomes an alias in P3" )
+        , ( "3829", "legacy name of the steering wheel 3829c01; becomes an alias in P3" )
+        , ( "6014", "legacy name of the rim 6014b; becomes an alias in P3" )
+        ]
+
+
+{-| Table keys whose entry's `part` field names another file, to fix in the
+connection-points review (32123/32123a in P2a, 3829 in P2b).
+-}
+knownKeyMismatches : List String
+knownKeyMismatches =
+    [ "32123", "32123a", "3829" ]
+
+
+{-| The table keys whose entry's `part` field is not the key's own file.
+-}
+keyMismatches : List String
+keyMismatches =
+    knownCatalogKeys
+        |> List.filter
+            (\key ->
+                case knownCatalogPart (key ++ ".dat") of
+                    Just conn ->
+                        conn.part /= key ++ ".dat"
+
+                    Nothing ->
+                        False
+            )
+
+
+{-| Every curated part file (visible, hidden or moved), lower-case without ".dat".
+-}
+curatedKeys : List String
+curatedKeys =
+    Dict.keys Facts.facts |> List.map (\file -> String.toLower (String.replace ".dat" "" file))
 
 
 {-| Parts modelled without connection points and without boxes, so Health skips
@@ -111,6 +167,31 @@ suite =
                                     Nothing
                         )
                     |> Expect.equal []
+        , test "every table key resolves and is listed once" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> knownCatalogKeys |> List.filter (\key -> knownCatalogPart (key ++ ".dat") == Nothing) |> Expect.equal []
+                    , \_ -> Expect.equal (List.length knownCatalogKeys) (Dict.size (Dict.fromList (List.map (\k -> ( k, () )) knownCatalogKeys)))
+                    ]
+                    ()
+        , test "every curated part with a table entry is listed in knownCatalogKeys" <|
+            \_ ->
+                curatedKeys
+                    |> List.filter (\key -> knownCatalogPart (key ++ ".dat") /= Nothing && not (List.member key knownCatalogKeys))
+                    |> Expect.equal []
+        , test "every table key is a curated part or a reasoned legacy entry" <|
+            \_ ->
+                knownCatalogKeys
+                    |> List.filter (\key -> not (List.member key curatedKeys) && not (Dict.member key legacyEntries))
+                    |> Expect.equal []
+        , test "every legacy entry is still a table key and still not curated" <|
+            \_ ->
+                Dict.keys legacyEntries
+                    |> List.filter (\key -> not (List.member key knownCatalogKeys) || List.member key curatedKeys)
+                    |> Expect.equal []
+        , test "every table entry's part field names its own key, beyond the known mismatches" <|
+            \_ ->
+                Expect.equal (List.sort knownKeyMismatches) (List.sort keyMismatches)
         , test "glass decor entries have no connections and no boxes (Health skips them)" <|
             \_ ->
                 decorWithoutBox
