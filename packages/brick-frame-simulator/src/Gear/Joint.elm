@@ -4,16 +4,20 @@ module Gear.Joint exposing
     , alignLinkage
     , alignLinkageAngle
     , alignLinkageCoupler
+    , ballSocketParts
     , defaultSnapAngle
     , detectJoints
     , detectJointsBetween
     , hingeAxis
+    , hingeParts
     , isBallSocketPart
     , isHingePart
     , isPinPart
     , isTurntablePart
+    , pinParts
     , pivotTransform
     , snapAngle
+    , turntableParts
     )
 
 {-| Mechanical joint and hinge detection, pivot transforms, and linkage alignment.
@@ -84,128 +88,136 @@ normalisePart name =
 -}
 isTurntablePart : String -> Bool
 isTurntablePart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "4014.dat"
-        , "4016.dat"
-        , "61485.dat"
-        , "18938.dat"
-        , "3680.dat"
-        , "3679.dat"
-        , "99009.dat"
-        , "99010.dat"
-        , "4014"
-        , "4016"
-        , "61485"
-        , "18938"
-        , "3680"
-        , "3679"
-        , "99009"
-        , "99010"
-        ]
+    List.member (normalisePart name) turntableParts
+
+
+{-| Turntable part names (with and without `.dat`) that `isTurntablePart` accepts.
+-}
+turntableParts : List String
+turntableParts =
+    [ "4014.dat"
+    , "4016.dat"
+    , "61485.dat"
+    , "18938.dat"
+    , "3680.dat"
+    , "3679.dat"
+    , "99009.dat"
+    , "99010.dat"
+    , "4014"
+    , "4016"
+    , "61485"
+    , "18938"
+    , "3680"
+    , "3679"
+    , "99009"
+    , "99010"
+    ]
 
 
 {-| Whether a part name represents a hinge base or finger.
 -}
 isHingePart : String -> Bool
 isHingePart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "3937.dat"
-        , "3938.dat"
-        , "44301.dat"
-        , "44302.dat"
-        , "2429.dat"
-        , "2430.dat"
-        , "4275.dat"
-        , "4276.dat"
-        , "4315.dat"
-        , "44568.dat"
-        , "44570.dat"
-        , "3937"
-        , "3938"
-        , "44301"
-        , "44302"
-        , "2429"
-        , "2430"
-        , "4275"
-        , "4276"
-        , "4315"
-        , "44568"
-        , "44570"
-        ]
+    List.member (normalisePart name) hingeParts
+
+
+{-| Hinge part names (with and without `.dat`) that `isHingePart` accepts.
+-}
+hingeParts : List String
+hingeParts =
+    [ "3937.dat"
+    , "3938.dat"
+    , "44301.dat"
+    , "44302.dat"
+    , "2429.dat"
+    , "2430.dat"
+    , "4275.dat"
+    , "4276.dat"
+    , "4315.dat"
+    , "44568.dat"
+    , "44570.dat"
+    , "3937"
+    , "3938"
+    , "44301"
+    , "44302"
+    , "2429"
+    , "2430"
+    , "4275"
+    , "4276"
+    , "4315"
+    , "44568"
+    , "44570"
+    ]
 
 
 {-| Whether a part represents a Technic pin or pinhole joint primitive.
 -}
 isPinPart : String -> Bool
 isPinPart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "pin.dat"
-        , "pinhole.dat"
-        , "2780.dat"
-        , "3673.dat"
-        , "3749.dat"
-        , "4274.dat"
-        , "11214.dat"
-        , "15100.dat"
-        , "4459.dat"
-        , "6558.dat"
-        , "32054.dat"
-        , "32556.dat"
-        , "pin"
-        , "pinhole"
-        , "2780"
-        , "3673"
-        , "3749"
-        , "4274"
-        , "11214"
-        , "15100"
-        , "4459"
-        , "6558"
-        , "32054"
-        , "32556"
-        ]
+    List.member (normalisePart name) pinParts
+
+
+{-| Pin part and primitive names (with and without `.dat`) that `isPinPart` accepts.
+-}
+pinParts : List String
+pinParts =
+    [ "pin.dat"
+    , "pinhole.dat"
+    , "2780.dat"
+    , "3673.dat"
+    , "3749.dat"
+    , "4274.dat"
+    , "11214.dat"
+    , "15100.dat"
+    , "4459.dat"
+    , "6558.dat"
+    , "32054.dat"
+    , "32556.dat"
+    , "pin"
+    , "pinhole"
+    , "2780"
+    , "3673"
+    , "3749"
+    , "4274"
+    , "11214"
+    , "15100"
+    , "4459"
+    , "6558"
+    , "32054"
+    , "32556"
+    ]
 
 
 {-| Whether a part represents a ball-and-socket joint primitive.
 -}
 isBallSocketPart : String -> Bool
 isBallSocketPart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "towball.dat"
-        , "socket.dat"
-        , "2736.dat"
-        , "32235.dat"
-        , "6628.dat"
-        , "53585.dat"
-        , "60176.dat"
-        , "15459.dat"
-        , "92013.dat"
-        , "towball"
-        , "socket"
-        , "2736"
-        , "32235"
-        , "6628"
-        , "53585"
-        , "60176"
-        , "15459"
-        , "92013"
-        ]
+    List.member (normalisePart name) ballSocketParts
+
+
+{-| Ball joint part and primitive names (with and without `.dat`) that `isBallSocketPart` accepts.
+-}
+ballSocketParts : List String
+ballSocketParts =
+    [ "towball.dat"
+    , "socket.dat"
+    , "2736.dat"
+    , "32235.dat"
+    , "6628.dat"
+    , "53585.dat"
+    , "60176.dat"
+    , "15459.dat"
+    , "92013.dat"
+    , "towball"
+    , "socket"
+    , "2736"
+    , "32235"
+    , "6628"
+    , "53585"
+    , "60176"
+    , "15459"
+    , "92013"
+    ]
 
 
 {-| Extract placement origin from its matrix.

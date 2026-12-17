@@ -4,6 +4,7 @@
         "src",
         "tests",
         "../brick-frame-simulator/src",
+        "../brick-frame-simulator/tests",
         "../brick-frame-viewport/src",
         "../brick-frame-data/src",
         "../brick-frame-ui/src"

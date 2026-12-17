@@ -12,6 +12,7 @@ module Gear.Detect exposing
     , meshFacts
     , meshMode
     , meshing
+    , singleBevelProfileParts
     )
 
 {-| Gear detection: identify known gear parts within a loaded LDraw
@@ -455,21 +456,28 @@ bevelRequirement required side =
 -}
 singleBevelProfile : GearSpec -> ( Float, ToothSide )
 singleBevelProfile spec =
-    case spec.partFile of
-        "6589.dat" ->
-            ( 2.0, PlusSide )
+    singleBevelProfiles
+        |> List.filter (\( file, _ ) -> file == spec.partFile)
+        |> List.head
+        |> Maybe.map Tuple.second
+        |> Maybe.withDefault ( 2.0, EitherSide )
 
-        "32198.dat" ->
-            ( 2.0, MinusSide )
 
-        "32198a.dat" ->
-            ( 2.0, MinusSide )
+singleBevelProfiles : List ( String, ( Float, ToothSide ) )
+singleBevelProfiles =
+    [ ( "6589.dat", ( 2.0, PlusSide ) )
+    , ( "32198.dat", ( 2.0, MinusSide ) )
+    , ( "32198a.dat", ( 2.0, MinusSide ) )
+    , ( "4143.dat", ( -1.5, MinusSide ) )
+    ]
 
-        "4143.dat" ->
-            ( -1.5, MinusSide )
 
-        _ ->
-            ( 2.0, EitherSide )
+{-| The single bevel gears with a measured cone offset and tooth side (others
+get the default profile).
+-}
+singleBevelProfileParts : List String
+singleBevelProfileParts =
+    List.map Tuple.first singleBevelProfiles
 
 
 {-| Reference crossed layouts for two gear parts: the signed offsets of the

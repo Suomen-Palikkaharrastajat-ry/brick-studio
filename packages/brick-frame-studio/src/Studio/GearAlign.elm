@@ -1,4 +1,4 @@
-module Studio.GearAlign exposing (alignmentCommands, alignmentCommandsKeeping)
+module Studio.GearAlign exposing (alignmentCommands, alignmentCommandsKeeping, axleParts)
 
 {-| Tooth alignment of gears that a committed edit has just meshed.
 
@@ -407,6 +407,8 @@ axleOf placement =
     }
 
 
+{-| The cross axles `isAxle` always accepts.
+-}
 axleParts : List String
 axleParts =
     [ "3704.dat", "3705.dat", "3706.dat", "3707.dat" ]
