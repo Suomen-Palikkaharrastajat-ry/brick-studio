@@ -23,6 +23,7 @@ Host Commentator top bar, player status badges, waiting slot frames, countdown
 overlays, and the connection banner of resilient rooms.
 -}
 
+import Game.HudScale as HudScale
 import Game.Multiplayer as Multiplayer exposing (Connection, ConnectionState(..), RemotePlayer, RoleChange(..), RoomState, RoomStatus(..))
 import Game.XboxHints as XboxHints
 import Html exposing (Html, button, div, span, text)
@@ -294,7 +295,9 @@ type alias ConnectionBannerConfig msg =
 the host lost (with a countdown, Continue solo and Leave), the room being
 taken over by this page (Continue solo and Leave: the takeover may hang on
 a slow network), the room reconnecting, or a change of host for a few
-seconds. Nothing while all is well.
+seconds. Nothing while all is well. Its text is `hud-notice-text` and the
+rest is sized in `em`, so it follows the game view inside a `hud-scope`
+(see `Game.HudScale`).
 -}
 viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
 viewConnectionBanner =
@@ -342,7 +345,7 @@ viewConnectionBannerWith { hints, showLeave } cfg =
 
         bar tone content =
             div
-                [ Attr.class ("absolute top-14 inset-x-0 mx-auto w-fit max-w-[92vw] z-40 flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-2xl backdrop-blur-md border shadow-2xl pointer-events-auto text-xs font-bold " ++ tone)
+                [ Attr.class ("absolute top-14 inset-x-0 mx-auto w-fit max-w-[92vw] z-40 flex flex-wrap items-center justify-center gap-[0.67em] px-[1.33em] py-[0.67em] rounded-[1.33em] backdrop-blur-md border shadow-2xl pointer-events-auto font-bold " ++ HudScale.noticeTextClass ++ " " ++ tone)
                 , Attr.attribute "role" "status"
                 , Attr.attribute "aria-live" "polite"
                 ]
@@ -357,7 +360,7 @@ viewConnectionBannerWith { hints, showLeave } cfg =
         glyph pick =
             case hints of
                 Just h ->
-                    [ XboxHints.badgeSmall (pick h) ]
+                    [ XboxHints.badgeScaled (pick h) ]
 
                 Nothing ->
                     []
@@ -368,10 +371,10 @@ viewConnectionBannerWith { hints, showLeave } cfg =
                 , onClick msg
                 , Attr.class
                     (if primary then
-                        "inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400 hover:brightness-110 active:scale-95 text-slate-950 font-black cursor-pointer transition-all"
+                        "inline-flex items-center gap-[0.5em] px-[0.75em] py-[0.33em] rounded-[1em] bg-amber-400 hover:brightness-110 active:scale-95 text-slate-950 font-black cursor-pointer transition-all"
 
                      else
-                        "inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-white/10 cursor-pointer transition-all"
+                        "inline-flex items-center gap-[0.5em] px-[0.75em] py-[0.33em] rounded-[1em] bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-white/10 cursor-pointer transition-all"
                     )
                 ]
                 (glyph pick ++ [ text label ])

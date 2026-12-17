@@ -1,6 +1,19 @@
 /* Game shell shared by the Brick Frame games (brick-racer, brick-sails).
    Each game's main.css imports this after tailwindcss (and, if it uses the
-   brand look, theme.css), then adds its own colours and HUD styles. */
+   brand look, theme.css), then adds its own colours and HUD styles.
+
+   HUD notification sizes (Game.HudScale; with elm-tailwind-classes also
+   Tw.hud_scope, Tw.hud_toast_text, Tw.hud_notice_text, Tw.hud_icon):
+   - hud-scope: on the HUD root of each game view (an absolute inset-0 box,
+     one per split-screen half). It is the size container the others measure.
+     Size containment also makes it a containing block for fixed descendants
+     and a stacking context, like a z-index would.
+   - hud-toast-text / hud-notice-text: font sizes that follow the smaller side
+     of the view (cqmin); outside a hud-scope they follow the small viewport.
+     A phone in landscape (390 px tall) keeps the old text-lg / text-xs; a
+     1080p view gets about 30 px / 17.5 px; they stop at 36 px / 18 px.
+   - hud-icon: an icon 1.25em square beside such text.
+   Size the rest of a notice in em (px-[0.9em] py-[0.3em] gap-[0.4em]). */
 
 /* The Elm app owns the whole viewport and never scrolls the page. */
 #app {
@@ -18,4 +31,22 @@
   .touch-only {
     display: flex;
   }
+}
+
+@utility hud-scope {
+  container-type: size;
+}
+
+@utility hud-toast-text {
+  font-size: clamp(1.125rem, 0.5rem + 2cqmin, 2.25rem);
+}
+
+@utility hud-notice-text {
+  font-size: clamp(0.75rem, 0.35rem + 1.1cqmin, 1.125rem);
+}
+
+@utility hud-icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex-shrink: 0;
 }

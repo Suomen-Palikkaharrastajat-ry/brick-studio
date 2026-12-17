@@ -140,6 +140,21 @@ suite =
                             |> Query.has [ Selector.text "0:15" ]
                     ]
                     ()
+        , test "the banner text and glyphs scale with the game view" <|
+            \_ ->
+                MultiplayerUI.viewConnectionBannerWithHints (Just { continueSolo = BtnStart, leave = BtnView })
+                    { connection = { emptyConn | state = HostLost, deadlineMs = Just 15000 }
+                    , nowMs = 0
+                    , labels = MultiplayerUI.englishConnectionLabels
+                    , onContinueSolo = ()
+                    , onLeave = ()
+                    }
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.class "hud-notice-text" ]
+                        , Query.find [ Selector.attribute (Attr.attribute "data-xbox-hint" "Start") ]
+                            >> Query.has [ Selector.style "height" "1.5em" ]
+                        ]
         , test "a takeover in progress offers Continue solo and Leave" <|
             \_ ->
                 MultiplayerUI.viewConnectionBannerWithHints (Just { continueSolo = BtnStart, leave = BtnView })

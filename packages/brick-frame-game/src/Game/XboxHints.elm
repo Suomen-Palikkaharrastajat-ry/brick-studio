@@ -2,6 +2,7 @@ module Game.XboxHints exposing
     ( Button(..)
     , badge
     , badgeLarge
+    , badgeScaled
     , badgeSmall
     , hintOrIcon
     , largeHintOrIcon
@@ -109,20 +110,35 @@ specOf btn =
 
 
 renderBadge : Int -> Int -> Button -> Html msg
-renderBadge heightPx fontPx btn =
+renderBadge heightPx fontPx =
+    renderBadgeIn
+        { height = px heightPx
+        , font = px fontPx
+        , pillPadding = "0 6px"
+        , pillRadius = "7px"
+        }
+
+
+px : Int -> String
+px n =
+    String.fromInt n ++ "px"
+
+
+renderBadgeIn : { height : String, font : String, pillPadding : String, pillRadius : String } -> Button -> Html msg
+renderBadgeIn size btn =
     let
         spec =
             specOf btn
 
         widthAttr =
             if spec.pill then
-                [ Attr.style "min-width" (String.fromInt heightPx ++ "px")
-                , Attr.style "padding" "0 6px"
-                , Attr.style "border-radius" "7px"
+                [ Attr.style "min-width" size.height
+                , Attr.style "padding" size.pillPadding
+                , Attr.style "border-radius" size.pillRadius
                 ]
 
             else
-                [ Attr.style "width" (String.fromInt heightPx ++ "px")
+                [ Attr.style "width" size.height
                 , Attr.style "border-radius" "9999px"
                 ]
     in
@@ -132,10 +148,10 @@ renderBadge heightPx fontPx btn =
          , Attr.style "display" "inline-flex"
          , Attr.style "align-items" "center"
          , Attr.style "justify-content" "center"
-         , Attr.style "height" (String.fromInt heightPx ++ "px")
+         , Attr.style "height" size.height
          , Attr.style "font-family" "system-ui, -apple-system, sans-serif"
          , Attr.style "font-weight" "900"
-         , Attr.style "font-size" (String.fromInt fontPx ++ "px")
+         , Attr.style "font-size" size.font
          , Attr.style "line-height" "1"
          , Attr.style "letter-spacing" "0.02em"
          , Attr.style "background" spec.bg
@@ -162,6 +178,20 @@ badge =
 badgeSmall : Button -> Html msg
 badgeSmall =
     renderBadge 18 10
+
+
+{-| Xbox button badge sized in `em` of the surrounding text (`1.5em` tall,
+like `badgeSmall` beside `text-xs`), for notices that scale with the game
+view (`Game.HudScale`).
+-}
+badgeScaled : Button -> Html msg
+badgeScaled =
+    renderBadgeIn
+        { height = "1.5em"
+        , font = "0.83em"
+        , pillPadding = "0 0.5em"
+        , pillRadius = "0.58em"
+        }
 
 
 {-| Large Xbox button badge (`30 px`) for gameplay HUD action buttons.

@@ -180,6 +180,15 @@ banner then shows only Continue solo while the host is lost or the room is
 being taken over, and `onLeave` is never sent (`viewConnectionBanner` and
 `viewConnectionBannerWithHints` are `showLeave = True`).
 
+The banner's text is `hud-notice-text` and the rest is sized in `em`
+(controller glyphs are `XboxHints.badgeScaled`), so it follows the game
+view: put it inside the view's HUD root marked `hud-scope`
+(`Game.HudScale.scopeClass`, an `absolute inset-0` box) and each half of a
+split screen sizes its own banner; outside a scope it follows the small
+viewport. The utilities live in `brick-frame-ui/game.css`; check that the
+game's built CSS has `.hud-notice-text` (Tailwind must scan
+`brick-frame-game/src`).
+
 It renders nothing while all is well. In the lobby,
 `MultiplayerUI.viewRosterWithConnection { connection, reconnectingLabel }
 room` greys the seats of players who dropped out (`viewRoster` still works).
