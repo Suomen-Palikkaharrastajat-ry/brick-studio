@@ -113,7 +113,8 @@ renderBadge : Int -> Int -> Button -> Html msg
 renderBadge heightPx fontPx =
     renderBadgeIn
         { height = px heightPx
-        , font = px fontPx
+        , font = Just (px fontPx)
+        , labelFont = Nothing
         , pillPadding = "0 6px"
         , pillRadius = "7px"
         }
@@ -124,7 +125,19 @@ px n =
     String.fromInt n ++ "px"
 
 
-renderBadgeIn : { height : String, font : String, pillPadding : String, pillRadius : String } -> Button -> Html msg
+{-| `font` sets the badge's own `font-size` (and therefore the unit its `em`
+sizes resolve against); `labelFont` instead shrinks only the inner label, so an
+`em`-sized badge stays proportional to the surrounding text.
+-}
+renderBadgeIn :
+    { height : String
+    , font : Maybe String
+    , labelFont : Maybe String
+    , pillPadding : String
+    , pillRadius : String
+    }
+    -> Button
+    -> Html msg
 renderBadgeIn size btn =
     let
         spec =
@@ -141,6 +154,22 @@ renderBadgeIn size btn =
                 [ Attr.style "width" size.height
                 , Attr.style "border-radius" "9999px"
                 ]
+
+        fontAttr =
+            case size.font of
+                Just f ->
+                    [ Attr.style "font-size" f ]
+
+                Nothing ->
+                    []
+
+        label =
+            case size.labelFont of
+                Just f ->
+                    span [ Attr.attribute "data-xbox-hint-label" "", Attr.style "font-size" f ] [ text spec.label ]
+
+                Nothing ->
+                    text spec.label
     in
     span
         ([ Attr.attribute "aria-hidden" "true"
@@ -151,7 +180,6 @@ renderBadgeIn size btn =
          , Attr.style "height" size.height
          , Attr.style "font-family" "system-ui, -apple-system, sans-serif"
          , Attr.style "font-weight" "900"
-         , Attr.style "font-size" size.font
          , Attr.style "line-height" "1"
          , Attr.style "letter-spacing" "0.02em"
          , Attr.style "background" spec.bg
@@ -161,9 +189,10 @@ renderBadgeIn size btn =
          , Attr.style "flex-shrink" "0"
          , Attr.style "box-shadow" "0 1px 2px rgba(0, 0, 0, 0.45)"
          ]
+            ++ fontAttr
             ++ widthAttr
         )
-        [ text spec.label ]
+        [ label ]
 
 
 {-| Standard Xbox button badge (`22 px`) for menu and modal buttons.
@@ -181,14 +210,17 @@ badgeSmall =
 
 
 {-| Xbox button badge sized in `em` of the surrounding text (`1.5em` tall,
-like `badgeSmall` beside `text-xs`), for notices that scale with the game
-view (`Game.HudScale`).
+like `badgeSmall` beside `text-xs`: 18 px next to 12 px text), for notices
+that scale with the game view (`Game.HudScale`). The badge itself inherits the
+surrounding font size so its box resolves against that text; only the inner
+label is shrunk (`0.83em`, like `badgeSmall`'s 10 px on 12 px).
 -}
 badgeScaled : Button -> Html msg
 badgeScaled =
     renderBadgeIn
         { height = "1.5em"
-        , font = "0.83em"
+        , font = Nothing
+        , labelFont = Just "0.83em"
         , pillPadding = "0 0.5em"
         , pillRadius = "0.58em"
         }

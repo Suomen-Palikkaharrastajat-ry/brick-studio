@@ -15,8 +15,11 @@ import Test.Html.Selector as Selector
 suite : Test
 suite =
     describe "Game.XboxHints"
-        [ test "badgeScaled sizes the badge in em of its text" <|
+        [ test "badgeScaled box is 1.5em of the surrounding text, only the label shrinks" <|
             \_ ->
+                -- The em sizes on the badge box must resolve against the
+                -- inherited text (1.5em beside 12 px text = badgeSmall's
+                -- 18 px), so the box itself must not set a font-size.
                 Expect.all
                     [ \_ ->
                         XboxHints.badgeScaled BtnStart
@@ -25,8 +28,18 @@ suite =
                                 [ Selector.attribute (Attr.attribute "data-xbox-hint" "Start")
                                 , Selector.style "height" "1.5em"
                                 , Selector.style "width" "1.5em"
-                                , Selector.style "font-size" "0.83em"
                                 ]
+                    , \_ ->
+                        -- Only the inner label (not the badge box) shrinks.
+                        Html.div [] [ XboxHints.badgeScaled BtnStart ]
+                            |> Query.fromHtml
+                            |> Query.findAll [ Selector.style "font-size" "0.83em" ]
+                            |> Query.count (Expect.equal 1)
+                    , \_ ->
+                        XboxHints.badgeScaled BtnStart
+                            |> Query.fromHtml
+                            |> Query.find [ Selector.attribute (Attr.attribute "data-xbox-hint-label" "") ]
+                            |> Query.has [ Selector.style "font-size" "0.83em", Selector.text "≡" ]
                     , \_ ->
                         XboxHints.badgeScaled BtnLB
                             |> Query.fromHtml
