@@ -1,7 +1,6 @@
 module Studio.PartNameListsTest exposing (suite)
 
-{-| Guard: the hand-kept part name lists (Gear.Joint's hinge, turntable, pin and
-ball-socket lists, the gear table Data.gearParts, Gear.Detect's bevel profiles,
+{-| Guard: the hand-kept part name lists (the gear table Data.gearParts, Gear.Detect's bevel profiles,
 Gear.Components.defaultSpecs and Studio.GearAlign.axleParts) only name parts
 that are visible in brick-catalog's curated list (or are LDraw.MovedParts
 aliases of curated parts) and have a Connectivity.knownCatalogPart entry (own
@@ -20,7 +19,6 @@ import Dict
 import Expect
 import Gear.Components
 import Gear.Detect
-import Gear.Joint as Joint
 import LDraw.Connectivity as Connectivity exposing (knownCatalogPart)
 import LDraw.PartGeometryFacts as Facts
 import Set
@@ -28,16 +26,13 @@ import Studio.GearAlign as GearAlign
 import Test exposing (Test, describe, test)
 
 
-{-| Each list with its name. Bare names (without `.dat`) duplicate the `.dat`
-ones in Gear.Joint, so only `.dat` names are checked.
+{-| Each list with its name. Only `.dat` names are checked. (Gear.Joint no
+longer keeps lists: it reads hinge, turntable, ball and pin points from the
+connection table.)
 -}
 lists : List ( String, List String )
 lists =
-    [ ( "Gear.Joint.hingeParts", Joint.hingeParts )
-    , ( "Gear.Joint.turntableParts", Joint.turntableParts )
-    , ( "Gear.Joint.pinParts", Joint.pinParts )
-    , ( "Gear.Joint.ballSocketParts", Joint.ballSocketParts )
-    , ( "Data.gearParts", List.map .partFile Data.gearParts )
+    [ ( "Data.gearParts", List.map .partFile Data.gearParts )
     , ( "Gear.Detect.singleBevelProfileParts", Gear.Detect.singleBevelProfileParts )
     , ( "Gear.Components.defaultSpecs", List.map .partFile Gear.Components.defaultSpecs )
     , ( "Studio.GearAlign.axleParts", GearAlign.axleParts )
@@ -49,24 +44,7 @@ for the connection-points review to fix.
 -}
 baseline : List String
 baseline =
-    [ "Gear.Joint.ballSocketParts | socket.dat | no knownCatalogPart entry"
-    , "Gear.Joint.ballSocketParts | socket.dat | not in the curated catalog"
-    , "Gear.Joint.ballSocketParts | towball.dat | no knownCatalogPart entry"
-    , "Gear.Joint.ballSocketParts | towball.dat | not in the curated catalog"
-    , "Gear.Joint.hingeParts | 4275.dat | hidden, moved to 4275b.dat which the list lacks"
-    , "Gear.Joint.hingeParts | 4276.dat | hidden, moved to 4276b.dat which the list lacks"
-    , "Gear.Joint.hingeParts | 44301.dat | hidden, moved to 44301a.dat which the list lacks"
-    , "Gear.Joint.hingeParts | 44302.dat | hidden, moved to 44302a.dat which the list lacks"
-    , "Gear.Joint.pinParts | 32556.dat | hidden, moved to 32556a.dat which the list lacks"
-    , "Gear.Joint.pinParts | pin.dat | no knownCatalogPart entry"
-    , "Gear.Joint.pinParts | pin.dat | not in the curated catalog"
-    , "Gear.Joint.pinParts | pinhole.dat | no knownCatalogPart entry"
-    , "Gear.Joint.pinParts | pinhole.dat | not in the curated catalog"
-    , "Gear.Joint.turntableParts | 4014.dat | no knownCatalogPart entry"
-    , "Gear.Joint.turntableParts | 4014.dat | not in the curated catalog"
-    , "Gear.Joint.turntableParts | 4016.dat | no knownCatalogPart entry"
-    , "Gear.Joint.turntableParts | 4016.dat | not in the curated catalog"
-    ]
+    []
 
 
 {-| Every problem with a list entry, as "list | name | issue" lines.

@@ -913,11 +913,12 @@ overlaps a b =
         && not (studJoined a b)
         && not (gearsMeshing a b)
         && not (wheelJoined a b)
-        && not (turntableJoined a b)
+        && not (rotationalJoined a b)
 
 
-{-| Whether a clip of one part connects to a bar of the other (such as connected
-chain links 3711.dat or a flag on a mast).
+{-| Whether a clip or bar hole (hollow stud) of one part connects to a bar of the
+other (such as connected chain links 3711.dat, a flag on a mast, or a bar in a
+cone's hollow stud).
 -}
 clipBarJoined : Item -> Item -> Bool
 clipBarJoined a b =
@@ -942,6 +943,9 @@ clipBarPoints item =
                     BarFemale _ ->
                         True
 
+                    BarHole _ ->
+                        True
+
                     _ ->
                         False
             )
@@ -958,42 +962,26 @@ clipBarPoints item =
             )
 
 
-{-| Whether two parts are mating turntable or hinge halves concentrically assembled.
-Exempts turntable top/base and hinge top/base assemblies from collision overlaps.
+{-| Whether two parts are mated halves of a hinge, a turntable or a ball joint
+(`Connectivity.rotationalJoint`: compatible points together, parallel axes for
+hinges and turntables): their knuckles, discs and balls interleave by design.
 -}
-turntableJoined : Item -> Item -> Bool
-turntableJoined a b =
+rotationalJoined : Item -> Item -> Bool
+rotationalJoined a b =
     let
-        fileA =
-            normalisePartName a.conn.part
-
-        fileB =
-            normalisePartName b.conn.part
+        pointsB =
+            rotationalPoints b
     in
-    if isTurntablePair fileA fileB then
-        let
-            posA =
-                Mat4.transform a.matrix (vec3 0 0 0)
-
-            posB =
-                Mat4.transform b.matrix (vec3 0 0 0)
-        in
-        distance posA posB <= 2.0
-
-    else
-        False
+    List.any
+        (\p -> List.any (\q -> Connectivity.rotationalJoint p q /= Nothing) pointsB)
+        (rotationalPoints a)
 
 
-isTurntablePair : String -> String -> Bool
-isTurntablePair a b =
-    (a == "3679" && b == "3680")
-        || (a == "3680" && b == "3679")
-        || (a == "99009" && b == "99010")
-        || (a == "99010" && b == "99009")
-        || (a == "3937" && b == "3938")
-        || (a == "3938" && b == "3937")
-        || (a == "61485" && (b == "60481" || b == "60481a"))
-        || ((a == "60481" || a == "60481a") && b == "61485")
+rotationalPoints : Item -> List Connectivity.WorldConnectionPoint
+rotationalPoints item =
+    item.conn.connections
+        |> List.filter (\point -> Connectivity.isRotational point.connType)
+        |> List.map (Connectivity.transformPoint item.matrix item.id)
 
 
 {-| Whether a wheel rim and matching tire are concentrically mounted.

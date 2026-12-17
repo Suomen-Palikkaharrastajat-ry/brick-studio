@@ -262,6 +262,40 @@ overlapTests =
                             ]
                 in
                 Expect.equal [] (Health.check noParts doc Set.empty)
+        , test "mated hinge, turntable and ball halves are exempt from overlapping (from their connection points)" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 99009.dat"
+                            , "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 99010.dat"
+                            , "1 14 200 -24 0 1 0 0 0 1 0 0 0 1 3937.dat"
+                            , "1 14 200 -24 0 1 0 0 0 1 0 0 0 1 3938.dat"
+                            , "1 14 400 -24 0 1 0 0 0 1 0 0 0 1 92013.dat"
+                            , "1 14 450 -14 0 1 0 0 0 1 0 0 0 1 6628.dat"
+                            ]
+                in
+                Expect.equal [] (List.filter isOverlap (Health.check noParts doc Set.empty))
+        , test "hinge halves off each other's axis are not exempt" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3937.dat"
+                            , "1 14 0 -24 0 0 0 1 0 1 0 -1 0 0 3938.dat"
+                            ]
+                in
+                Expect.equal [ Overlapping { first = 0, second = 1 } ] (List.filter isOverlap (Health.check noParts doc Set.empty))
+        , test "a tow ball (6628) in a Joint-8 socket's place (14418) is not exempt" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 14418.dat"
+                            , "1 14 25 -4 0 1 0 0 0 1 0 0 0 1 6628.dat"
+                            ]
+                in
+                Expect.equal True (List.any isOverlap (Health.check noParts doc Set.empty))
         , test "user car with turntable and slightly off-lattice plate is tidied without splitting turntable" <|
             \_ ->
                 let

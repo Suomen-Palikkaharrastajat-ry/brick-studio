@@ -858,6 +858,12 @@ arePointsRigidlyConnected ptA ptB =
         ( BarFemale _, ClipMale _ ) ->
             Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
 
+        ( BarFemale _, Connectivity.BarHole _ ) ->
+            Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
+
+        ( Connectivity.BarHole _, BarFemale _ ) ->
+            Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
+
         ( Connectivity.WheelRim r, Connectivity.WheelTire t ) ->
             abs (r.diameter - t.diameter)
                 <= 2.5
@@ -875,7 +881,10 @@ arePointsRigidlyConnected ptA ptB =
                 > 0.7
 
         _ ->
-            False
+            -- Mated hinge, turntable and ball halves hold their parts together: the
+            -- simulation treats them as rigid at their current angle (only gear
+            -- trains move; posing a joint is the studio's job, see Gear.Joint).
+            Connectivity.rotationalJoint ptA ptB /= Nothing
 
 
 arePointsStudConnected : Connectivity.WorldConnectionPoint -> Connectivity.WorldConnectionPoint -> Bool

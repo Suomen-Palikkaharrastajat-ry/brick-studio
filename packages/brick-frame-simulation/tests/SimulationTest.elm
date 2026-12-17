@@ -763,6 +763,30 @@ suite =
                 \_ ->
                     drivenEntities [ 0 ] drivenModel
                         |> Expect.equal []
+            , test "a part held by a mated rotational joint turns with its driven half (rigid at the current angle)" <|
+                \_ ->
+                    let
+                        -- A Constraction ball (53585, axle hole turned onto Z) on the gear's
+                        -- axle at (60, 0, 0), and a 60176 whose socket (0, 0, -20) sits on
+                        -- the ball's centre; only the ball joint links the 60176.
+                        ball =
+                            SubFileRef { color = 0, transform = Mat4.mul (Mat4.makeTranslate3 60 0 0) (Mat4.makeRotate (pi / 2) (Vec3.vec3 1 0 0)), file = "53585.dat" }
+
+                        socket =
+                            SubFileRef { color = 0, transform = Mat4.makeTranslate3 60 0 20, file = "60176.dat" }
+
+                        files =
+                            Simulation.init config
+                                |> Simulation.analyse
+                                    { lines = [ gear24 0, gear24 60, axleAlongZ 60 0, ball, socket ]
+                                    , cache = Dict.union (Dict.fromList [ ( "53585.dat", Loaded [] ), ( "60176.dat", Loaded [] ) ]) drivenCache
+                                    }
+                                |> Tuple.first
+                                |> drivenPartsFor [ 0, 1 ]
+                                |> List.map .file
+                                |> List.sort
+                    in
+                    Expect.equal [ "3705.dat", "53585.dat", "60176.dat" ] files
             , test "an axle 2 LDU off the gear's axis is driven, 4 LDU off is not" <|
                 \_ ->
                     let
