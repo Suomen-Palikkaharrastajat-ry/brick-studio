@@ -16,14 +16,24 @@ module LDraw.Connectivity exposing
     , alignedContactCount
     , canonicalPart
     , checkCollisions
+    , classifyPrimitive
+    , collisionBoxes
+    , defaultBox
     , defaultSnapDistance
     , effectiveEnvelope
     , extractConnections
+    , extractFallbackConnectivity
     , extractPartConnectivity
+    , geometryBounds
+    , hasAntiStuds
+    , hasOffAxisTechnicPoints
     , invertRigid
+    , isAxleFemale
+    , isAxleMale
     , isCompatible
     , isRotational
     , isSnapColliding
+    , isStudRuled
     , isStudded
     , isUpright
     , knownCatalogEntry
@@ -35,6 +45,9 @@ module LDraw.Connectivity exposing
     , makeSlope
     , makeTire
     , makeWheelRim
+    , placementBoxes
+    , primitiveKindByName
+    , restBox
     , rotationalJoint
     , setGuideColliding
     , snapEnterDistance
@@ -64,7 +77,8 @@ Supports studs, anti-studs, Technic pins and axles, clips, bars, bar holes
 
 import Dict exposing (Dict)
 import LDraw.MovedParts as MovedParts
-import LDraw.Types exposing (LDrawLine(..), SubFileData)
+import LDraw.PrimitiveClass as PrimitiveClass exposing (Primitive, PrimitiveKind)
+import LDraw.Types exposing (LDrawLine(..))
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
 import Set
@@ -650,11 +664,7 @@ solveSnapCandidatesWithPriority :
 solveSnapCandidatesWithPriority priority maxDist rotationIndex currentMatrix draggedPoints targetPoints =
     let
         accessibleTargetPoints =
-            List.filter
-                (\tp ->
-                    not (tp.connType == AntiStud && Vec3.getY tp.worldPosition >= -0.01 && Vec3.getY tp.worldNormal > 0.7)
-                )
-                targetPoints
+            List.filter isAccessibleTarget targetPoints
 
         evalPair ( draggedLocal, draggedWorldPos ) targetWorld =
             if not (isCompatible draggedLocal.connType targetWorld.connType) then
@@ -757,6 +767,15 @@ solveSnapCandidatesWithPriority priority maxDist rotationIndex currentMatrix dra
     List.map (\( _, _, candidate ) -> candidate) rankedCandidates
 
 
+{-| A target point a dragged part can reach: anti-studs facing down at or
+below the ground plane (the underside of a part resting on the floor) are not.
+The candidate search and the latched (hysteresis) path both use this filter.
+-}
+isAccessibleTarget : WorldConnectionPoint -> Bool
+isAccessibleTarget tp =
+    not (tp.connType == AntiStud && Vec3.getY tp.worldPosition >= -0.01 && Vec3.getY tp.worldNormal > 0.7)
+
+
 {-| Solve the best magnetic snap transformation satisfying a validation predicate.
 Returns the highest-scoring candidate for which `isValid candidate` is True.
 -}
@@ -853,6 +872,10 @@ solveSnapWithHysteresisAndPredicateWithPriority :
     -> List WorldConnectionPoint
     -> Maybe SnapCandidate
 solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist releaseDist maybeActive rotationIndex currentMatrix draggedPoints targetPoints =
+    let
+        accessibleTargetPoints =
+            List.filter isAccessibleTarget targetPoints
+    in
     case maybeActive of
         Just active ->
             let
@@ -862,7 +885,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                 dist =
                     Vec3.distance draggedPos active.targetPoint.worldPosition
             in
-            if dist <= releaseDist then
+            if dist <= releaseDist && isAccessibleTarget active.targetPoint then
                 let
                     draggedWorldNormal =
                         transformDirection currentMatrix active.draggedPoint.normal
@@ -897,7 +920,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                                 connectionPairBias active.draggedPoint.connType active.targetPoint.connType
 
                             activeContactCount =
-                                alignedContactCount snapMat active.targetPlacementId draggedPoints targetPoints
+                                alignedContactCount snapMat active.targetPlacementId draggedPoints accessibleTargetPoints
 
                             activeContactBonus =
                                 case priority of
@@ -929,7 +952,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                                         connectionPairBias alternative.draggedPoint.connType alternative.targetPoint.connType
 
                                     altContactCount =
-                                        alignedContactCount alternative.snapMatrix alternative.targetPlacementId draggedPoints targetPoints
+                                        alignedContactCount alternative.snapMatrix alternative.targetPlacementId draggedPoints accessibleTargetPoints
 
                                     altContactBonus =
                                         case priority of
@@ -1333,6 +1356,46 @@ effectiveEnvelope box connections =
     }
 
 
+{-| The box of a part without a table entry or geometry: a 1 × 1 brick with its
+stud (LDraw, Y down).
+-}
+defaultBox : BoundingBox3D
+defaultBox =
+    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
+
+
+{-| Every box a part collides with: each of its boxes as an `effectiveEnvelope`
+(stud protrusions trimmed), or `defaultBox`'s envelope for a part without
+boxes. Drags in the studio and Health's overlap check both use all of them,
+so a part can sit in the step of a stepped part (a tyre's ring boxes, a curved
+slope's levels) and cannot sit inside any of its boxes.
+-}
+collisionBoxes : PartConnectivity -> List BoundingBox3D
+collisionBoxes conn =
+    case conn.boundingBoxes of
+        [] ->
+            [ effectiveEnvelope defaultBox conn.connections ]
+
+        boxes ->
+            List.map (\box -> effectiveEnvelope box conn.connections) boxes
+
+
+{-| The box a part rests by: its first box's `effectiveEnvelope` (the table
+lists the box that reaches the part's bottom first), or `defaultBox`'s.
+-}
+restBox : PartConnectivity -> BoundingBox3D
+restBox conn =
+    effectiveEnvelope (List.head conn.boundingBoxes |> Maybe.withDefault defaultBox) conn.connections
+
+
+{-| A placement's collision boxes as `checkCollisions` / `isSnapColliding`
+entries: one `( id, matrix, box )` per box of `collisionBoxes`.
+-}
+placementBoxes : Int -> Mat4 -> PartConnectivity -> List ( Int, Mat4, BoundingBox3D )
+placementBoxes id matrix conn =
+    List.map (\box -> ( id, matrix, box )) (collisionBoxes conn)
+
+
 trimDimension : (Vec3 -> Float) -> Float -> Float -> List ( Vec3, Vec3 ) -> ( Float, Float )
 trimDimension getCoord minVal maxVal studs =
     let
@@ -1524,196 +1587,772 @@ isSnapColliding tolerance leadId leadOrigMatrix draggedOrigPlacements scenePlace
 
 
 
--- ── Connection Extraction ────────────────────────────────────────────────────
+-- ── Connection Extraction (fallback for parts without a table entry) ─────────
 
 
-{-| Extract connection points directly from parsed LDraw lines and subfile references.
+{-| Extract connection points from parsed LDraw lines alone (nothing else is
+loaded): the connection primitives they reference, read as
+`extractFallbackConnectivity` reads them.
 -}
 extractConnections : List LDrawLine -> List ConnectionPoint
 extractConnections lines =
-    let
-        extractSubfile idx line acc =
-            case line of
-                SubFileRef sub ->
-                    case classifySubfile sub of
-                        Just ( connType, norm, tang ) ->
-                            let
-                                pt =
-                                    { id = idx
-                                    , connType = connType
-                                    , localPosition = Mat4.transform sub.transform (primitiveAnchor connType)
-                                    , normal = transformDirection sub.transform norm
-                                    , tangent = transformDirection sub.transform tang
-                                    }
-                            in
-                            pt :: acc
+    fallbackPoints (walkPrimitives (\_ -> Nothing) 0 Mat4.identity lines emptyWalk)
 
-                        Nothing ->
-                            acc
+
+{-| A connection primitive referenced somewhere in a part: its class, its
+transform in part space and its own local Y extent.
+-}
+type alias PrimitiveInstance =
+    { kind : PrimitiveKind
+    , name : String
+    , matrix : Mat4
+    , minY : Float
+    , maxY : Float
+    }
+
+
+{-| What a walk over a part's lines found: connection primitives, friction rib
+spots and the table points of known parts it references.
+-}
+type alias Walk =
+    { primitives : List PrimitiveInstance
+    , ribs : List Vec3
+    , tablePoints : List ConnectionPoint
+    }
+
+
+emptyWalk : Walk
+emptyWalk =
+    { primitives = [], ribs = [], tablePoints = [] }
+
+
+{-| How deep the fallback walks into sub-files (part → subpart → stud group →
+…); the curated parts reach their connection primitives within 5 levels.
+-}
+fallbackMaxDepth : Int
+fallbackMaxDepth =
+    8
+
+
+{-| A file name as the fallback compares it: lower case, `/` separators, no
+leading `p/`, `48/` or `8/` (hi- and lo-res primitive folders).
+-}
+primitiveBaseName : String -> String
+primitiveBaseName file =
+    let
+        name =
+            normaliseFileName file
+
+        dropPrefix prefix s =
+            if String.startsWith prefix s then
+                String.dropLeft (String.length prefix) s
+
+            else
+                s
+    in
+    name |> dropPrefix "p/" |> dropPrefix "48/" |> dropPrefix "8/"
+
+
+normaliseFileName : String -> String
+normaliseFileName file =
+    String.toLower (String.replace "\\" "/" (String.trim file))
+
+
+{-| The class of a connection primitive: the generated `LDraw.PrimitiveClass`
+list (every primitive the curated parts use, with its own Y extent), else the
+name rules of `primitiveKindByName` with a default extent.
+-}
+classifyPrimitive : String -> Maybe Primitive
+classifyPrimitive file =
+    let
+        base =
+            primitiveBaseName file
+    in
+    case Dict.get base PrimitiveClass.primitives of
+        Just primitive ->
+            Just primitive
+
+        Nothing ->
+            primitiveKindByName base
+                |> Maybe.map
+                    (\kind ->
+                        case kind of
+                            PrimitiveClass.Stud ->
+                                { kind = kind, minY = -4, maxY = 0 }
+
+                            PrimitiveClass.AntiStud ->
+                                { kind = kind, minY = -4, maxY = 0 }
+
+                            PrimitiveClass.PinMale ->
+                                { kind = kind, minY = -20, maxY = 0 }
+
+                            PrimitiveClass.PinMaleFriction ->
+                                { kind = kind, minY = -20, maxY = 0 }
+
+                            _ ->
+                                { kind = kind, minY = 0, maxY = 1 }
+                    )
+
+
+{-| The class of a primitive by its base file name (see `primitiveBaseName`),
+by the rules of the review tool's PRIMITIVES and AUXILIARY tables
+(`scripts/generate-part-geometry-facts.mjs`). PrimitiveClassTest checks them
+against every primitive in `LDraw.PrimitiveClass`.
+-}
+primitiveKindByName : String -> Maybe PrimitiveKind
+primitiveKindByName file =
+    let
+        name =
+            if String.endsWith ".dat" file then
+                String.dropRight 4 file
+
+            else
+                file
+
+        after prefix =
+            if String.startsWith prefix name then
+                Just (String.dropLeft (String.length prefix) name)
+
+            else
+                Nothing
+
+        digits s =
+            s /= "" && String.all Char.isDigit s
+
+        optDigits s =
+            String.all Char.isDigit s
+
+        lowerAlnum s =
+            String.all (\c -> Char.isDigit c || Char.isLower c) s
+
+        afterIs prefix check =
+            Maybe.map check (after prefix) == Just True
+
+        fractionTube =
+            case String.split "-" name of
+                [ numerator, rest ] ->
+                    let
+                        denominatorLength =
+                            String.toList rest |> takeWhileCount Char.isDigit
+                    in
+                    digits numerator
+                        && denominatorLength
+                        > 0
+                        && String.startsWith "stud4" (String.dropLeft denominatorLength rest)
+                        && lowerAlnum (String.dropLeft (denominatorLength + 5) rest)
 
                 _ ->
-                    acc
+                    False
+
+        isStud =
+            List.member name [ "stud", "studa", "stud2", "stud2a", "stud6", "stud6a", "stud10", "stud15" ]
+                || afterIs "studp" digits
+                || String.startsWith "stud-logo" name
+                || String.startsWith "stud2-logo" name
+
+        isAntiStud =
+            fractionTube
+                || afterIs "stud4" lowerAlnum
+                || afterIs "stud3" lowerAlnum
+                || List.member name [ "stud18a", "stud23d", "stud2s", "stud2s2", "tube" ]
+                || afterIs "studtube" optDigits
+
+        isPinHole =
+            List.member name [ "peghole", "pinhole", "beamhole", "beamhol2", "connhole" ]
+                || afterIs "connhol" digits
+                || afterIs "wpinhol" optDigits
+
+        isAxleProfile =
+            name
+                == "axlehole"
+                || afterIs "axlehol" digits
+                || afterIs "axleho" digits
+                || (case String.toList name of
+                        'a' :: 'x' :: 'l' :: d :: rest ->
+                            let
+                                tail =
+                                    String.fromList rest
+                            in
+                            Char.isDigit d
+                                && (tail
+                                        == "hole"
+                                        || (String.startsWith "hol" tail && digits (String.dropLeft 3 tail))
+                                        || (String.startsWith "ho" tail && digits (String.dropLeft 2 tail))
+                                   )
+
+                        _ ->
+                            False
+                   )
+
+        isAuxiliary =
+            afterIs "confricrib" optDigits
+                || List.member name [ "fric", "connectring", "stud2s2e", "steerend", "empty", "stud7", "stud8" ]
+                || afterIs "connectcollar" optDigits
+                || afterIs "connectslit" optDigits
+                || afterIs "npeghol" lowerAlnum
+                || afterIs "st4jfil" digits
+                || afterIs "boxjcyl" digits
+                || afterIs "ridge" (String.all Char.isLower)
+                || afterIs "bush" lowerAlnum
+                || (case after "cylj" |> Maybe.map (String.split "x") of
+                        Just [ a, b ] ->
+                            digits a && digits b
+
+                        _ ->
+                            False
+                   )
     in
-    List.indexedMap (\i l -> ( i, l )) lines
-        |> List.foldl (\( i, l ) acc -> extractSubfile i l acc) []
-        |> List.reverse
+    if isStud then
+        Just PrimitiveClass.Stud
 
+    else if isAntiStud then
+        Just PrimitiveClass.AntiStud
 
-classifySubfile : SubFileData -> Maybe ( ConnectionType, Vec3, Vec3 )
-classifySubfile sub =
-    let
-        file =
-            String.toLower sub.file
-    in
-    if isStudFile file then
-        Just ( Stud, vec3 0 -1 0, vec3 1 0 0 )
+    else if isPinHole then
+        Just PrimitiveClass.PinHole
 
-    else if isAntiStudFile file then
-        -- The tube primitives run from their base (Y = 0, against the part's
-        -- ceiling) to their open end at Y = -4: the opening faces local -Y
-        -- (see primitiveAnchor). Parts flip them with a negative Y scale, so the
-        -- opening ends up facing down out of the part's underside.
-        Just ( AntiStud, vec3 0 -1 0, vec3 1 0 0 )
+    else if isAxleProfile then
+        if List.member name [ "axlehol8", "axleho10" ] then
+            Just PrimitiveClass.AxleBody
 
-    else if isAxleHoleFile file then
-        Just ( TechnicAxleFemale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+        else if name == "axleho12" then
+            Just PrimitiveClass.AxleFiller
 
-    else if isAxleMaleFile file then
-        Just ( TechnicAxleMale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+        else
+            Just PrimitiveClass.AxleProfile
 
-    else if isPinHoleFile file then
-        Just ( TechnicPinFemale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "axle" || afterIs "axleend" optDigits then
+        Just PrimitiveClass.AxleEnd
 
-    else if isFrictionPinMaleFile file then
-        Just ( TechnicPinMale { length = 20.0, friction = True }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "connect" || afterIs "connect" digits then
+        Just PrimitiveClass.PinMale
 
-    else if isFrictionlessPinMaleFile file then
-        Just ( TechnicPinMale { length = 20.0, friction = False }, vec3 0 0 1, vec3 1 0 0 )
+    else if afterIs "confric" optDigits then
+        Just PrimitiveClass.PinMaleFriction
 
-    else if String.contains "clip" file then
-        Just ( ClipMale { width = 4.0 }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "wpin" || afterIs "wpin" (\s -> digits s || (String.endsWith "a" s && digits (String.dropRight 1 s))) then
+        Just PrimitiveClass.WheelPin
 
-    else if String.contains "bar" file then
-        Just ( BarFemale { diameter = 4.0 }, vec3 0 1 0, vec3 1 0 0 )
+    else if afterIs "clip" digits then
+        Just PrimitiveClass.Clip
 
-    else if String.contains "joint8ball" file then
-        Just ( BallMale Joint8, vec3 0 -1 0, vec3 1 0 0 )
+    else if afterIs "clh" (String.all (\c -> Char.isDigit c || Char.isLower c || c == '-')) then
+        Just PrimitiveClass.ClickHinge
 
-    else if String.contains "towball" file then
-        Just ( BallMale Towball, vec3 0 -1 0, vec3 1 0 0 )
+    else if afterIs "h" digits then
+        Just PrimitiveClass.HingeFinger
 
-    else if String.contains "joint8socket" file then
-        Just ( BallSocketFemale Joint8, vec3 0 1 0, vec3 1 0 0 )
+    else if List.member name [ "joint8ball", "towball" ] then
+        Just PrimitiveClass.Ball
+
+    else if name == "socket" || afterIs "joint8socket" optDigits then
+        Just PrimitiveClass.BallSocket
+
+    else if afterIs "tooth" lowerAlnum then
+        Just PrimitiveClass.GearTooth
+
+    else if isAuxiliary then
+        Just PrimitiveClass.Auxiliary
 
     else
         Nothing
 
 
-{-| Where a connection primitive's connection point sits in its own space. A stud
-is anchored at its base (the origin). An anti-stud tube (stud3, stud4, …) is
-anchored at its open end, local Y = -4, where a stud enters it: in a part that
-is the underside face (a plate's Y = 8, a brick's Y = 24), as the catalog has it.
+takeWhileCount : (a -> Bool) -> List a -> Int
+takeWhileCount predicate items =
+    case items of
+        first :: rest ->
+            if predicate first then
+                1 + takeWhileCount predicate rest
+
+            else
+                0
+
+        [] ->
+            0
+
+
+{-| Walk a part's lines into its sub-files (`resolve`, names normalised like
+the part cache's), collecting connection primitives, friction ribs and the
+table points of known parts. Connection primitives are not walked into.
 -}
-primitiveAnchor : ConnectionType -> Vec3
-primitiveAnchor connType =
-    case connType of
-        AntiStud ->
-            vec3 0 -4 0
+walkPrimitives : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> Walk -> Walk
+walkPrimitives resolve depth matrix lines walk =
+    if depth > fallbackMaxDepth then
+        walk
 
-        _ ->
-            vec3 0 0 0
+    else
+        List.foldl
+            (\line acc ->
+                case line of
+                    SubFileRef sub ->
+                        let
+                            comb =
+                                Mat4.mul matrix sub.transform
 
+                            name =
+                                normaliseFileName sub.file
+                        in
+                        case classifyPrimitive name of
+                            Just primitive ->
+                                case primitive.kind of
+                                    PrimitiveClass.Auxiliary ->
+                                        if String.startsWith "confricrib" (primitiveBaseName name) then
+                                            { acc | ribs = Mat4.transform comb (vec3 0 0 0) :: acc.ribs }
 
-isStudFile : String -> Bool
-isStudFile f =
-    f
-        == "stud.dat"
-        || f
-        == "stud2.dat"
-        || f
-        == "stud2a.dat"
-        || f
-        == "stud10.dat"
-        || f
-        == "stud15.dat"
-        || f
-        == "studp01.dat"
-        || String.startsWith "stud-logo" f
+                                        else
+                                            acc
 
+                                    PrimitiveClass.GearTooth ->
+                                        acc
 
-isAntiStudFile : String -> Bool
-isAntiStudFile f =
-    String.startsWith "stud4" f
-        || String.startsWith "stud3" f
-        || f
-        == "tube.dat"
-        || f
-        == "studtube.dat"
-        || f
-        == "studtube2.dat"
+                                    PrimitiveClass.ClickHinge ->
+                                        acc
 
+                                    PrimitiveClass.HingeFinger ->
+                                        acc
 
-isAxleHoleFile : String -> Bool
-isAxleHoleFile f =
-    String.startsWith "axlehole" f
-        || String.startsWith "axlehol" f
-        || String.startsWith "axl2ho" f
-        || String.startsWith "axl3ho" f
-        || String.startsWith "axl4ho" f
-        || String.startsWith "axl5ho" f
+                                    kind ->
+                                        { acc
+                                            | primitives =
+                                                { kind = kind
+                                                , name = primitiveBaseName name
+                                                , matrix = comb
+                                                , minY = primitive.minY
+                                                , maxY = primitive.maxY
+                                                }
+                                                    :: acc.primitives
+                                        }
 
+                            Nothing ->
+                                case knownCatalogPart name of
+                                    Just catalogPart ->
+                                        { acc
+                                            | tablePoints =
+                                                List.map
+                                                    (\point ->
+                                                        { point
+                                                            | localPosition = Mat4.transform comb point.localPosition
+                                                            , normal = transformDirection comb point.normal
+                                                            , tangent = transformDirection comb point.tangent
+                                                        }
+                                                    )
+                                                    catalogPart.connections
+                                                    ++ acc.tablePoints
+                                        }
 
-isAxleMaleFile : String -> Bool
-isAxleMaleFile f =
-    f
-        == "axle.dat"
-        || String.startsWith "axleend" f
-        || f
-        == "axles.dat"
+                                    Nothing ->
+                                        case resolveFile resolve name of
+                                            Just subLines ->
+                                                walkPrimitives resolve (depth + 1) comb subLines acc
 
+                                            Nothing ->
+                                                acc
 
-isPinHoleFile : String -> Bool
-isPinHoleFile f =
-    String.contains "pinhole" f
-        || f
-        == "peghole.dat"
-        || f
-        == "beamhole.dat"
-        || f
-        == "connhole.dat"
-        || String.startsWith "wpinhol" f
-
-
-isFrictionPinMaleFile : String -> Bool
-isFrictionPinMaleFile f =
-    String.contains "confric" f
-
-
-isFrictionlessPinMaleFile : String -> Bool
-isFrictionlessPinMaleFile f =
-    f
-        == "connect.dat"
-        || f
-        == "connect1.dat"
-        || f
-        == "connect2.dat"
-        || f
-        == "connect8.dat"
-        || f
-        == "pin.dat"
-        || String.startsWith "wpin" f
+                    _ ->
+                        acc
+            )
+            walk
+            lines
 
 
-isPinMaleFile : String -> Bool
-isPinMaleFile f =
-    isFrictionPinMaleFile f || isFrictionlessPinMaleFile f
+{-| Look a file up as given, else normalised (lower case, `/` separators).
+-}
+resolveFile : (String -> Maybe (List LDrawLine)) -> String -> Maybe (List LDrawLine)
+resolveFile resolve name =
+    case resolve name of
+        Just lines ->
+            Just lines
+
+        Nothing ->
+            let
+                normalised =
+                    normaliseFileName name
+            in
+            if normalised /= name then
+                resolve normalised
+
+            else
+                Nothing
+
+
+{-| A primitive's segment along its own local Y axis, in part space.
+-}
+type alias Segment =
+    { a : Vec3
+    , b : Vec3
+    , dir : Vec3
+    , kinds : List PrimitiveKind
+    }
+
+
+{-| Collinear segments merged into one run: the line through `origin` along
+`dir`, from `t0` to `t1`.
+-}
+type alias Run =
+    { origin : Vec3
+    , dir : Vec3
+    , t0 : Float
+    , t1 : Float
+    , kinds : List PrimitiveKind
+    }
+
+
+segmentOf : PrimitiveInstance -> Segment
+segmentOf instance =
+    let
+        a =
+            Mat4.transform instance.matrix (vec3 0 instance.minY 0)
+
+        b =
+            Mat4.transform instance.matrix (vec3 0 instance.maxY 0)
+
+        along =
+            Vec3.sub b a
+
+        dir =
+            if Vec3.length along > 1.0e-6 then
+                canonicalAxis (Vec3.normalize along)
+
+            else
+                canonicalAxis (safeNormalize (transformDirection instance.matrix (vec3 0 1 0)))
+    in
+    { a = a, b = b, dir = dir, kinds = [ instance.kind ] }
+
+
+safeNormalize : Vec3 -> Vec3
+safeNormalize v =
+    if Vec3.length v < 1.0e-9 then
+        vec3 0 1 0
+
+    else
+        Vec3.normalize v
+
+
+{-| A sign-free axis: its first clearly non-zero component is positive.
+-}
+canonicalAxis : Vec3 -> Vec3
+canonicalAxis v =
+    let
+        firstNonZero =
+            [ Vec3.getX v, Vec3.getY v, Vec3.getZ v ] |> List.filter (\c -> abs c > 1.0e-6) |> List.head |> Maybe.withDefault 1
+    in
+    if firstNonZero < 0 then
+        Vec3.negate v
+
+    else
+        v
+
+
+{-| Merge collinear segments whose extents are at most `gap` LDU apart into runs
+(repeatedly, so a later segment can bridge two runs).
+-}
+mergeSegments : Float -> List Segment -> List Run
+mergeSegments gap segments =
+    let
+        toRun s =
+            let
+                ta =
+                    0
+
+                tb =
+                    Vec3.dot (Vec3.sub s.b s.a) s.dir
+            in
+            { origin = s.a, dir = s.dir, t0 = min ta tb, t1 = max ta tb, kinds = s.kinds }
+    in
+    mergeRuns gap (List.map toRun segments)
+
+
+mergeRuns : Float -> List Run -> List Run
+mergeRuns gap runs =
+    let
+        step run merged =
+            case findJoin run merged of
+                Just ( joined, rest ) ->
+                    joinRuns joined run :: rest
+
+                Nothing ->
+                    merged ++ [ run ]
+
+        findJoin run merged =
+            case List.partition (canJoin gap run) merged of
+                ( first :: others, rest ) ->
+                    Just ( first, others ++ rest )
+
+                ( [], _ ) ->
+                    Nothing
+
+        once =
+            List.foldl step [] runs
+    in
+    if List.length once == List.length runs then
+        once
+
+    else
+        mergeRuns gap once
+
+
+canJoin : Float -> Run -> Run -> Bool
+canJoin gap r g =
+    let
+        parallel =
+            abs (abs (Vec3.dot g.dir r.dir) - 1) < 1.0e-3
+
+        off =
+            Vec3.sub r.origin g.origin
+
+        perp =
+            Vec3.length (Vec3.sub off (Vec3.scale (Vec3.dot off g.dir) g.dir))
+
+        ( lo, hi ) =
+            spanOn g r
+    in
+    parallel && perp <= 0.5 && lo <= g.t1 + gap && hi >= g.t0 - gap
+
+
+{-| The extent of run `r` measured along run `g`'s line.
+-}
+spanOn : Run -> Run -> ( Float, Float )
+spanOn g r =
+    let
+        at t =
+            Vec3.dot (Vec3.sub (Vec3.add r.origin (Vec3.scale t r.dir)) g.origin) g.dir
+
+        ends =
+            [ at r.t0, at r.t1 ]
+    in
+    ( List.minimum ends |> Maybe.withDefault 0, List.maximum ends |> Maybe.withDefault 0 )
+
+
+joinRuns : Run -> Run -> Run
+joinRuns g r =
+    let
+        ( lo, hi ) =
+            spanOn g r
+    in
+    { g | t0 = min g.t0 lo, t1 = max g.t1 hi, kinds = g.kinds ++ r.kinds }
+
+
+runCentre : Run -> Vec3
+runCentre run =
+    Vec3.add run.origin (Vec3.scale ((run.t0 + run.t1) / 2) run.dir)
+
+
+runLength : Run -> Float
+runLength run =
+    run.t1 - run.t0
+
+
+{-| The connection points of a walk, ids from 1: table points of known
+sub-parts as they are, then (deduplicated within 0.5 LDU per type) studs at
+their base, anti-studs at their open end, one pin per pin end (a plain pin end
+with friction ribs on it is a friction pin), one axle point per 20 LDU of each
+axle run, and a hole's centre and both entrances for each hole run. A run of
+axle profiles is an axle when it holds an axle end or body marker
+(`axlehol8`, `axleho10`), else a hole; filler (`axleho12`) alone is neither.
+Pin hole pieces up to 17 LDU apart are one hole (a beam hole drawn as two rims).
+-}
+fallbackPoints : Walk -> List ConnectionPoint
+fallbackPoints walk =
+    let
+        instances =
+            List.reverse walk.primitives
+
+        ofKinds kinds =
+            List.filter (\i -> List.member i.kind kinds) instances
+
+        point connType position normal tangent =
+            { id = 0, connType = connType, localPosition = position, normal = safeNormalize normal, tangent = safeNormalize tangent }
+
+        studs =
+            ofKinds [ PrimitiveClass.Stud ]
+                |> List.map (\i -> point Stud (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix (vec3 0 -1 0)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        antiStuds =
+            ofKinds [ PrimitiveClass.AntiStud ]
+                |> List.map (\i -> point AntiStud (Mat4.transform i.matrix (vec3 0 i.minY 0)) (transformDirection i.matrix (vec3 0 -1 0)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        axleRuns =
+            ofKinds [ PrimitiveClass.AxleProfile, PrimitiveClass.AxleBody, PrimitiveClass.AxleFiller, PrimitiveClass.AxleEnd ]
+                |> List.map segmentOf
+                |> mergeSegments 1
+                |> List.filter (\run -> not (List.all ((==) PrimitiveClass.AxleFiller) run.kinds))
+
+        isAxleBody run =
+            List.any (\k -> k == PrimitiveClass.AxleEnd || k == PrimitiveClass.AxleBody) run.kinds
+
+        axles =
+            axleRuns
+                |> List.filter isAxleBody
+                |> mergeRuns 4
+                |> List.concatMap
+                    (\run ->
+                        let
+                            len =
+                                runLength run
+
+                            count =
+                                max 1 (round (len / 20))
+                        in
+                        List.range 0 (count - 1)
+                            |> List.map
+                                (\i ->
+                                    point (TechnicAxleMale { length = len })
+                                        (Vec3.add (runCentre run) (Vec3.scale ((toFloat i - toFloat (count - 1) / 2) * 20) run.dir))
+                                        run.dir
+                                        (perpendicular run.dir)
+                                )
+                    )
+
+        axleHoles =
+            axleRuns
+                |> List.filter (not << isAxleBody)
+                |> mergeRuns 4
+                |> List.concatMap (\run -> runHolePoints (TechnicAxleFemale { length = runLength run }) run)
+
+        pinHoles =
+            ofKinds [ PrimitiveClass.PinHole ]
+                |> List.map segmentOf
+                |> mergeSegments 17
+                |> List.concatMap (\run -> runHolePoints (TechnicPinFemale { length = runLength run }) run)
+
+        pins =
+            ofKinds [ PrimitiveClass.PinMale, PrimitiveClass.PinMaleFriction, PrimitiveClass.WheelPin ]
+                |> List.map
+                    (\i ->
+                        let
+                            s =
+                                segmentOf i
+
+                            centre =
+                                Vec3.scale 0.5 (Vec3.add s.a s.b)
+
+                            len =
+                                Vec3.distance s.a s.b
+
+                            ribbed =
+                                List.any
+                                    (\rib ->
+                                        let
+                                            off =
+                                                Vec3.sub rib centre
+
+                                            along =
+                                                Vec3.dot off s.dir
+                                        in
+                                        Vec3.length (Vec3.sub off (Vec3.scale along s.dir)) < 1 && abs along <= len / 2 + 2
+                                    )
+                                    walk.ribs
+
+                            friction =
+                                i.kind == PrimitiveClass.PinMaleFriction || (i.kind == PrimitiveClass.PinMale && ribbed)
+
+                            outward =
+                                if Vec3.dot centre s.dir < -0.5 then
+                                    Vec3.negate s.dir
+
+                                else
+                                    s.dir
+                        in
+                        point (TechnicPinMale { length = len, friction = friction }) centre outward (perpendicular outward)
+                    )
+
+        clips =
+            ofKinds [ PrimitiveClass.Clip ]
+                |> List.map (\i -> point (ClipMale { width = 4.0 }) (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix (vec3 0 0 1)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        balls =
+            instances
+                |> List.filterMap
+                    (\i ->
+                        let
+                            at connType normal =
+                                Just (point connType (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix normal) (transformDirection i.matrix (vec3 1 0 0)))
+                        in
+                        case ( i.kind, i.name ) of
+                            ( PrimitiveClass.Ball, "joint8ball.dat" ) ->
+                                at (BallMale Joint8) (vec3 0 -1 0)
+
+                            ( PrimitiveClass.Ball, "towball.dat" ) ->
+                                at (BallMale Towball) (vec3 0 -1 0)
+
+                            ( PrimitiveClass.BallSocket, name ) ->
+                                if String.startsWith "joint8socket" name then
+                                    at (BallSocketFemale Joint8) (vec3 0 1 0)
+
+                                else
+                                    Nothing
+
+                            _ ->
+                                Nothing
+                    )
+    in
+    (List.reverse walk.tablePoints
+        ++ dedupePoints (studs ++ antiStuds ++ axles ++ axleHoles ++ pinHoles ++ pins ++ clips ++ balls)
+    )
+        |> List.indexedMap (\i p -> { p | id = i + 1 })
+
+
+{-| A hole run's centre (normal along the run) and both entrances (normals
+facing out of each end); a run shorter than 2 LDU is its centre alone.
+-}
+runHolePoints : ConnectionType -> Run -> List ConnectionPoint
+runHolePoints connType run =
+    let
+        centre =
+            runCentre run
+
+        half =
+            runLength run / 2
+
+        at position normal =
+            { id = 0, connType = connType, localPosition = position, normal = normal, tangent = perpendicular normal }
+    in
+    if half < 1 then
+        [ at centre run.dir ]
+
+    else
+        [ at centre run.dir
+        , at (Vec3.add centre (Vec3.scale half run.dir)) run.dir
+        , at (Vec3.sub centre (Vec3.scale half run.dir)) (Vec3.negate run.dir)
+        ]
+
+
+{-| A unit vector across `axis`.
+-}
+perpendicular : Vec3 -> Vec3
+perpendicular axis =
+    if abs (Vec3.getY axis) > 0.9 then
+        vec3 1 0 0
+
+    else
+        safeNormalize (Vec3.cross (vec3 0 1 0) axis)
+
+
+{-| Drop a point that repeats an earlier one of the same type within 0.5 LDU
+(partial tube walls at one spot, a hole drawn twice).
+-}
+dedupePoints : List ConnectionPoint -> List ConnectionPoint
+dedupePoints points =
+    List.foldl
+        (\p kept ->
+            if List.any (\q -> q.connType == p.connType && Vec3.distance q.localPosition p.localPosition < 0.5) kept then
+                kept
+
+            else
+                p :: kept
+        )
+        []
+        points
+        |> List.reverse
 
 
 
 -- ── Standard Catalog & Recursive Extraction ──────────────────────────────────
 
 
-{-| Get connectivity for standard Lego parts by name or recursive line expansion.
+{-| Get connectivity for a part: its table entry (`knownCatalogPart`, aliases
+followed), else `extractFallbackConnectivity` from its lines.
 -}
 extractPartConnectivity : String -> (String -> Maybe (List LDrawLine)) -> PartConnectivity
 extractPartConnectivity partName lineResolver =
@@ -1722,82 +2361,107 @@ extractPartConnectivity partName lineResolver =
             pc
 
         Nothing ->
-            let
-                lines =
-                    lineResolver partName |> Maybe.withDefault []
-
-                direct =
-                    extractConnections lines
-
-                expanded =
-                    if List.isEmpty direct then
-                        extractRecursive lineResolver 0 Mat4.identity lines []
-
-                    else
-                        direct
-
-                box =
-                    inferBounds expanded
-            in
-            { part = partName
-            , connections = expanded
-            , boundingBoxes = [ box ]
-            }
+            extractFallbackConnectivity partName lineResolver
 
 
-extractRecursive : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> List ConnectionPoint -> List ConnectionPoint
-extractRecursive lineResolver depth currentMat lines acc =
-    if depth > 4 then
+{-| Connectivity read from a part's geometry, ignoring its own table entry:
+the connection primitives found by walking its lines and sub-files (always,
+to any depth up to 8, names normalised like the part cache's; known sub-parts
+contribute their table points), see `fallbackPoints`. The box is the part's
+geometry bounds (`geometryBounds`) when its geometry is loaded, else one
+inferred from the points (`inferBounds`).
+-}
+extractFallbackConnectivity : String -> (String -> Maybe (List LDrawLine)) -> PartConnectivity
+extractFallbackConnectivity partName lineResolver =
+    let
+        lines =
+            resolveFile lineResolver partName |> Maybe.withDefault []
+
+        points =
+            fallbackPoints (walkPrimitives lineResolver 0 Mat4.identity lines emptyWalk)
+
+        box =
+            case geometryBounds lineResolver lines of
+                Just bounds ->
+                    bounds
+
+                Nothing ->
+                    inferBounds points
+    in
+    { part = partName
+    , connections = points
+    , boundingBoxes = [ box ]
+    }
+
+
+{-| The bounds of a part's loaded geometry: every triangle and quad of its
+lines and sub-files (`resolve`, up to 6 levels deep), with each stud's top
+(4 LDU above its base) even when the stud primitive is not loaded. `Nothing`
+when no geometry is loaded. Health and the studio measure untabled parts with
+it, so both see the same box.
+-}
+geometryBounds : (String -> Maybe (List LDrawLine)) -> List LDrawLine -> Maybe BoundingBox3D
+geometryBounds resolve lines =
+    geometryExtent resolve 0 Mat4.identity lines Nothing
+
+
+geometryExtent : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> Maybe BoundingBox3D -> Maybe BoundingBox3D
+geometryExtent resolve depth matrix lines acc =
+    if depth > 6 then
         acc
 
     else
         List.foldl
-            (\line currentAcc ->
+            (\line box ->
                 case line of
+                    Triangle t ->
+                        List.foldl (\p b -> growBounds (Mat4.transform matrix p) b) box [ t.p1, t.p2, t.p3 ]
+
+                    Quad q ->
+                        List.foldl (\p b -> growBounds (Mat4.transform matrix p) b) box [ q.p1, q.p2, q.p3, q.p4 ]
+
                     SubFileRef sub ->
                         let
                             comb =
-                                Mat4.mul currentMat sub.transform
-                        in
-                        case classifySubfile sub of
-                            Just ( connType, norm, tang ) ->
-                                { id = List.length currentAcc + 1
-                                , connType = connType
-                                , localPosition = Mat4.transform comb (primitiveAnchor connType)
-                                , normal = transformDirection comb norm
-                                , tangent = transformDirection comb tang
-                                }
-                                    :: currentAcc
+                                Mat4.mul matrix sub.transform
 
-                            Nothing ->
-                                case knownCatalogPart (String.toLower sub.file) of
-                                    Just catalogPart ->
-                                        List.foldl
-                                            (\point points ->
-                                                { point
-                                                    | id = List.length points + 1
-                                                    , localPosition = Mat4.transform comb point.localPosition
-                                                    , normal = transformDirection comb point.normal
-                                                    , tangent = transformDirection comb point.tangent
-                                                }
-                                                    :: points
-                                            )
-                                            currentAcc
-                                            catalogPart.connections
+                            withStudTop =
+                                case classifyPrimitive sub.file of
+                                    Just { kind } ->
+                                        if kind == PrimitiveClass.Stud then
+                                            growBounds (Mat4.transform comb (vec3 0 -4 0)) box
+
+                                        else
+                                            box
 
                                     Nothing ->
-                                        case lineResolver (String.toLower sub.file) of
-                                            Just subLines ->
-                                                extractRecursive lineResolver (depth + 1) comb subLines currentAcc
+                                        box
+                        in
+                        case resolveFile resolve sub.file of
+                            Just subLines ->
+                                geometryExtent resolve (depth + 1) comb subLines withStudTop
 
-                                            Nothing ->
-                                                currentAcc
+                            Nothing ->
+                                withStudTop
 
                     _ ->
-                        currentAcc
+                        box
             )
             acc
             lines
+
+
+growBounds : Vec3 -> Maybe BoundingBox3D -> Maybe BoundingBox3D
+growBounds p box =
+    case box of
+        Nothing ->
+            Just { min = p, max = p }
+
+        Just b ->
+            Just
+                { min = vec3 (min (Vec3.getX p) (Vec3.getX b.min)) (min (Vec3.getY p) (Vec3.getY b.min)) (min (Vec3.getZ p) (Vec3.getZ b.min))
+                , max = vec3 (max (Vec3.getX p) (Vec3.getX b.max)) (max (Vec3.getY p) (Vec3.getY b.max)) (max (Vec3.getZ p) (Vec3.getZ b.max))
+                }
 
 
 inferBounds : List ConnectionPoint -> BoundingBox3D
@@ -1934,6 +2598,59 @@ isUpright conn matrix =
                     False
         )
         conn.connections
+
+
+{-| Whether a part has anti-stud points.
+-}
+hasAntiStuds : PartConnectivity -> Bool
+hasAntiStuds conn =
+    List.any (\point -> point.connType == AntiStud) conn.connections
+
+
+{-| Whether the part has a Technic point whose axis is not the stud axis
+(|normal · Y| < 0.9), such as a Technic brick's horizontal pin holes: those
+parts are legitimately pinned off the stud grid, so the stud rule does not
+judge them. A vertical axle hole (2 x 2 round brick 3941, cone 4589) runs along
+the stud axis and keeps the part under the stud rule.
+-}
+hasOffAxisTechnicPoints : PartConnectivity -> Bool
+hasOffAxisTechnicPoints conn =
+    List.any
+        (\point -> isTechnicType point.connType && abs (Vec3.getY point.normal) < 0.9)
+        conn.connections
+
+
+isTechnicType : ConnectionType -> Bool
+isTechnicType connType =
+    case connType of
+        TechnicAxleMale _ ->
+            True
+
+        TechnicAxleFemale _ ->
+            True
+
+        TechnicPinMale _ ->
+            True
+
+        TechnicPinFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether the stud lattice rules a part placed at `matrix`: it has studs or
+anti-studs, no Technic point off the stud axis (`hasOffAxisTechnicPoints`),
+and it stands upright (`isUpright`). The one predicate behind the studio's
+restud after a turn (`Studio.Core`), the workspace's lattice re-snap and
+Health's Misaligned check, so tiles, turntable bases (3680) and hinge bricks
+(3937) are restudded and a tipped tile is not judged.
+-}
+isStudRuled : PartConnectivity -> Mat4 -> Bool
+isStudRuled conn matrix =
+    (isStudded conn || hasAntiStuds conn)
+        && not (hasOffAxisTechnicPoints conn)
+        && isUpright conn matrix
 
 
 isStudPoint : ConnectionPoint -> Bool

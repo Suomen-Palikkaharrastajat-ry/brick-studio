@@ -213,6 +213,7 @@ function flattenPart(bundle) {
   const instances = []
   // Friction ribs (confricrib*.dat) mark the pin end they sit on.
   const frictionMarks = []
+  const ribs = []
   const used = new Map()
   const unresolved = new Set()
   // `box` covers all geometry; `body` leaves out the studs' own geometry.
@@ -242,7 +243,10 @@ function flattenPart(bundle) {
         used.set(ref.name, (used.get(ref.name) ?? 0) + 1)
         const prim = collect ? primitiveOf(ref.name) : null
         if (prim) instances.push({ prim, name: ref.name, matrix: total, local: localBox(ref.name) })
-        if (collect && /^confricrib\d*\.dat$/.test(ref.name)) frictionMarks.push(apply(total, [0, 0, 0]))
+        if (collect && /^confricrib\d*\.dat$/.test(ref.name)) {
+          frictionMarks.push(apply(total, [0, 0, 0]))
+          ribs.push({ name: ref.name, matrix: total })
+        }
         walk(ref.name, total, collect && !prim, depth + 1, inStud || prim?.kind === 'Stud')
       } else if (type === '2' || type === '3' || type === '4' || type === '5') {
         const count = type === '3' ? 3 : type === '4' ? 4 : 2
@@ -255,7 +259,7 @@ function flattenPart(bundle) {
     }
   }
   walk(bundle.root, IDENTITY, true, 0)
-  return { instances, frictionMarks, used, unresolved: [...unresolved], box, body: body ?? box, resolve }
+  return { instances, frictionMarks, ribs, used, unresolved: [...unresolved], box, body: body ?? box, resolve }
 }
 
 // ── Connectors from primitive instances ─────────────────────────────────────
@@ -760,6 +764,112 @@ facts =
 `
 }
 
+// ── LDraw.PrimitiveClass (src) and LDraw.PartPrimitives (tests) ─────────────
+
+// The Elm PrimitiveKind of a classified name: axle profiles split into the
+// body markers (axlehol8, axleho10), the filler (axleho12) and the rest, as
+// connectorsOf decides them.
+function elmPrimitiveKind(name, classification) {
+  if (classification === 'AxleProfile') {
+    if (/^(axlehol8|axleho10)\.dat$/.test(name)) return 'AxleBody'
+    if (name === 'axleho12.dat') return 'AxleFiller'
+    return 'AxleProfile'
+  }
+  if (classification === 'auxiliary') return 'Auxiliary'
+  return classification
+}
+
+const PRIMITIVE_KINDS = ['Stud', 'AntiStud', 'PinHole', 'AxleProfile', 'AxleBody', 'AxleFiller', 'AxleEnd', 'PinMale', 'PinMaleFriction', 'WheelPin', 'Clip', 'ClickHinge', 'HingeFinger', 'Ball', 'BallSocket', 'GearTooth', 'Auxiliary']
+
+function primitiveClassModule(inventory, extents, label) {
+  const rows = [...inventory.values()]
+    .map((r) => ({ name: r.name.replace(/^(48|8)\//, ''), classification: r.classification }))
+    .filter((r) => r.classification !== 'part' && r.classification !== 'geometry' && r.classification !== 'group' && r.classification !== 'unclassified')
+  const byName = new Map()
+  for (const r of rows) byName.set(r.name, elmPrimitiveKind(r.name, r.classification))
+  const entries = [...byName.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, kind]) => {
+    const [lo, hi] = extents.get(name) ?? [0, 0]
+    return `( ${JSON.stringify(name)}, { kind = ${kind}, minY = ${num(lo)}, maxY = ${num(hi)} } )`
+  })
+  return `module LDraw.PrimitiveClass exposing (Primitive, PrimitiveKind(..), primitives)
+
+{-| The LDraw connection primitives (and the auxiliary pieces drawn with them)
+that brick-catalog's curated parts use, classified like the review tool
+\`scripts/generate-part-geometry-facts.mjs\` does (its PRIMITIVES table), with
+each primitive's own local Y extent. \`LDraw.Connectivity\`'s fallback
+extraction reads it for parts without a table entry; its name rules cover
+primitives not listed here and are checked against this list.
+
+Generated from ${label}.
+Do not edit by hand: run \`make part-geometry-facts\`.
+
+-}
+
+import Dict exposing (Dict)
+
+
+{-| What a primitive is. Axle profiles split as the review tool decides a run
+of them: \`AxleBody\` (axlehol8, axleho10) and \`AxleEnd\` mark an axle,
+\`AxleFiller\` (axleho12) is neither, other \`AxleProfile\` pieces take the
+class of their run. \`Auxiliary\` pieces are drawn with connectors (friction
+ribs, collars, bushes) but are none themselves.
+-}
+type PrimitiveKind
+    = ${PRIMITIVE_KINDS.join('\n    | ')}
+
+
+{-| A primitive's kind and the Y extent of its own geometry (its local axis:
+studs and tubes stand on it, holes, axles and pins run along it).
+-}
+type alias Primitive =
+    { kind : PrimitiveKind
+    , minY : Float
+    , maxY : Float
+    }
+
+
+{-| ${entries.length} primitives by base file name (no \`48/\` or \`8/\` prefix).
+-}
+primitives : Dict String Primitive
+primitives =
+    Dict.fromList
+        [ ${entries.join('\n        , ')}
+        ]
+`
+}
+
+function partPrimitivesModule(parts, label) {
+  const ldrawOrder = (m) => [m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
+  const rows = parts.map((p) => {
+    const prims = p.primitives.map((i) => `( ${JSON.stringify(i.name)}, [ ${ldrawOrder(i.matrix).map(num).join(', ')} ] )`)
+    return `( ${JSON.stringify(p.file)}\n      , [ ${prims.join('\n        , ')}\n        ]\n      )`
+  })
+  return `module LDraw.PartPrimitives exposing (primitives)
+
+{-| The connection primitives (and friction ribs) of every curated part, each
+with its flattened LDraw transform \`[ x, y, z, a, b, c, d, e, f, g, h, i ]\`
+(the order of an LDraw type 1 line) in part space, for the fallback-vs-facts
+test: LDraw.Connectivity's fallback extraction run on these must agree with
+LDraw.PartGeometryFacts.
+
+Generated from ${label}.
+Do not edit by hand: run \`make part-geometry-facts\`.
+
+-}
+
+import Dict exposing (Dict)
+
+
+{-| ${parts.length} curated parts by file name.
+-}
+primitives : Dict String (List ( String, List Float ))
+primitives =
+    Dict.fromList
+        [ ${rows.join('\n        , ')}
+        ]
+`
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 function describeCatalog(dir) {
@@ -776,6 +886,7 @@ function describeCatalog(dir) {
 export function analyse(dir) {
   const curated = JSON.parse(fs.readFileSync(path.join(dir, 'data/curated-parts.json'), 'utf8'))
   const inventory = new Map()
+  const extents = new Map()
   const parts = []
   for (const entry of curated) {
     const file = entry.file.toLowerCase()
@@ -783,6 +894,10 @@ export function analyse(dir) {
     if (!fs.existsSync(bundlePath)) throw new Error(`missing bundle ${bundlePath}; run npm run build in brick-catalog`)
     const bundle = parseBundle(fs.readFileSync(bundlePath, 'utf8'))
     const flat = flattenPart(bundle)
+    for (const inst of flat.instances) {
+      const base = inst.name.replace(/^(48|8)\//, '')
+      if (!extents.has(base)) extents.set(base, inst.local ? [inst.local.min[1], inst.local.max[1]] : [0, 0])
+    }
     for (const [name, count] of flat.used) {
       const isPart = /^s\//.test(name) || /^(\d+[a-z0-9-]*|\d+[a-z]+\d*[a-z0-9-]*)\.dat$/.test(name) && !primitiveOf(name) && !GEOMETRY.test(name)
       const cls = classify(name, isPart)
@@ -806,19 +921,24 @@ export function analyse(dir) {
       teeth,
       partialTubes: partialTubes(found),
       unresolved: flat.unresolved,
+      primitives: [...flat.instances.filter((i) => i.prim.kind !== 'GearTooth'), ...flat.ribs].map((i) => ({ name: i.name, matrix: i.matrix })),
     })
   }
-  return { parts, inventory }
+  return { parts, inventory, extents }
 }
 
 const args = process.argv.slice(2)
 const dir = args.find((a) => !a.startsWith('--'))
 if (!dir) {
-  console.error('usage: generate-part-geometry-facts.mjs <brick-catalog dir> [--inventory]')
+  console.error('usage: generate-part-geometry-facts.mjs <brick-catalog dir> [--inventory | --primitive-classes | --part-primitives]')
   process.exit(2)
 }
-const { parts, inventory } = analyse(dir)
-if (args.includes('--inventory')) {
+const { parts, inventory, extents } = analyse(dir)
+if (args.includes('--primitive-classes')) {
+  process.stdout.write(primitiveClassModule(inventory, extents, describeCatalog(dir)))
+} else if (args.includes('--part-primitives')) {
+  process.stdout.write(partPrimitivesModule(parts, describeCatalog(dir)))
+} else if (args.includes('--inventory')) {
   const rows = [...inventory.values()]
     .filter((r) => r.classification !== 'part')
     .sort((a, b) => a.classification.localeCompare(b.classification) || a.name.localeCompare(b.name))

@@ -442,27 +442,25 @@ extractionTests =
 
                     _ ->
                         Expect.fail ("Expected 1 connection point, got " ++ String.fromInt (List.length points))
-        , test "extracts beamhole.dat and connhole.dat as TechnicPinFemale" <|
+        , test "extracts beamhole.dat and connhole.dat as TechnicPinFemale holes (centre and both entrances)" <|
             \_ ->
                 let
                     lines =
                         [ SubFileRef { color = 16, transform = Mat4.identity, file = "beamhole.dat" }
-                        , SubFileRef { color = 16, transform = Mat4.identity, file = "connhole.dat" }
+                        , SubFileRef { color = 16, transform = Mat4.makeTranslate3 40 0 0, file = "connhole.dat" }
                         ]
 
                     points =
                         extractConnections lines
                 in
-                case points of
-                    [ p1, p2 ] ->
-                        Expect.all
-                            [ \_ -> Expect.equal (TechnicPinFemale { length = 20.0 }) p1.connType
-                            , \_ -> Expect.equal (TechnicPinFemale { length = 20.0 }) p2.connType
-                            ]
-                            ()
-
-                    _ ->
-                        Expect.fail ("Expected 2 connection points, got " ++ String.fromInt (List.length points))
+                Expect.all
+                    [ \_ -> Expect.equal (List.repeat 6 (TechnicPinFemale { length = 20.0 })) (List.map .connType points)
+                    , \_ ->
+                        points
+                            |> List.map (\p -> ( Vec3.getX p.localPosition, Vec3.getY p.localPosition ))
+                            |> Expect.equal [ ( 0, 0 ), ( 0, 10 ), ( 0, -10 ), ( 40, 0 ), ( 40, 10 ), ( 40, -10 ) ]
+                    ]
+                    ()
         , test "knownCatalogPart builds 3673 with frictionless pin connections" <|
             \_ ->
                 case knownCatalogPart "3673.dat" of
