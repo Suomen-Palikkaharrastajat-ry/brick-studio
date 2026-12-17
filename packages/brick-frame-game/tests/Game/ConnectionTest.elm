@@ -125,6 +125,53 @@ suite =
                             |> Query.has [ Selector.text "0:15" ]
                     ]
                     ()
+        , test "a takeover in progress offers Continue solo and Leave" <|
+            \_ ->
+                MultiplayerUI.viewConnectionBannerWithHints (Just { continueSolo = BtnStart, leave = BtnView })
+                    { connection = { emptyConn | state = Migrating }
+                    , nowMs = 0
+                    , labels = MultiplayerUI.englishConnectionLabels
+                    , onContinueSolo = ()
+                    , onLeave = ()
+                    }
+                    |> Query.fromHtml
+                    |> Query.findAll [ Selector.tag "button" ]
+                    |> Expect.all
+                        [ Query.count (Expect.equal 2)
+                        , Query.index 0 >> Query.has [ Selector.containing [ Selector.attribute (Attr.attribute "data-xbox-hint" "Start") ], Selector.text "Continue solo" ]
+                        , Query.index 1 >> Query.has [ Selector.text "Leave" ]
+                        ]
+        , test "without Leave the banner offers only Continue solo" <|
+            \_ ->
+                let
+                    banner state =
+                        MultiplayerUI.viewConnectionBannerWith { hints = Just { continueSolo = BtnStart, leave = BtnView }, showLeave = False }
+                            { connection = { emptyConn | state = state, deadlineMs = Just 15000 }
+                            , nowMs = 0
+                            , labels = MultiplayerUI.englishConnectionLabels
+                            , onContinueSolo = ()
+                            , onLeave = ()
+                            }
+                            |> Query.fromHtml
+                in
+                Expect.all
+                    [ \_ ->
+                        banner HostLost
+                            |> Query.findAll [ Selector.tag "button" ]
+                            |> Expect.all
+                                [ Query.count (Expect.equal 1)
+                                , Query.first >> Query.has [ Selector.text "Continue solo" ]
+                                ]
+                    , \_ ->
+                        banner Migrating
+                            |> Query.findAll [ Selector.tag "button" ]
+                            |> Query.count (Expect.equal 1)
+                    , \_ ->
+                        banner HostLost
+                            |> Query.findAll [ Selector.attribute (Attr.attribute "data-xbox-hint" "View") ]
+                            |> Query.count (Expect.equal 0)
+                    ]
+                    ()
         , test "room states with the new fields still decode as before" <|
             \_ ->
                 Decode.decodeString Multiplayer.decodeRoomState roomJson

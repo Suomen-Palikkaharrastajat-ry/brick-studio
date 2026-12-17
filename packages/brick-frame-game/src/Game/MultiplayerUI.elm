@@ -9,6 +9,7 @@ module Game.MultiplayerUI exposing
     , finnishConnectionLabels
     , viewCommentatorHeader
     , viewConnectionBanner
+    , viewConnectionBannerWith
     , viewConnectionBannerWithHints
     , viewCountdownOverlay
     , viewPlayerBadge
@@ -290,9 +291,10 @@ type alias ConnectionBannerConfig msg =
 
 
 {-| A banner across the top of the game for a resilient room's connection:
-the host lost (with a countdown, Continue solo and Leave), the room
-reconnecting or being taken over, or a change of host for a few seconds.
-Nothing while all is well.
+the host lost (with a countdown, Continue solo and Leave), the room being
+taken over by this page (Continue solo and Leave: the takeover may hang on
+a slow network), the room reconnecting, or a change of host for a few
+seconds. Nothing while all is well.
 -}
 viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
 viewConnectionBanner =
@@ -314,7 +316,18 @@ gamepad is connected (`Just hints`), so a player on a controller can see
 which buttons answer it. `Nothing` is `viewConnectionBanner`.
 -}
 viewConnectionBannerWithHints : Maybe ConnectionHints -> ConnectionBannerConfig msg -> Html msg
-viewConnectionBannerWithHints hints cfg =
+viewConnectionBannerWithHints hints =
+    viewConnectionBannerWith { hints = hints, showLeave = True }
+
+
+{-| The banner with all its options: controller `hints` (as
+`viewConnectionBannerWithHints`) and `showLeave`. With `showLeave = False`
+the banner offers only Continue solo while the host is lost or the room is
+being taken over, for a page where leaving the room and continuing solo
+are the same thing (e.g. a vehicle editor); `onLeave` is then never sent.
+-}
+viewConnectionBannerWith : { hints : Maybe ConnectionHints, showLeave : Bool } -> ConnectionBannerConfig msg -> Html msg
+viewConnectionBannerWith { hints, showLeave } cfg =
     let
         c =
             cfg.connection
@@ -362,20 +375,22 @@ viewConnectionBannerWithHints hints cfg =
                     )
                 ]
                 (glyph pick ++ [ text label ])
+
+        lostButtons =
+            button_ cfg.labels.continueSolo cfg.onContinueSolo True .continueSolo
+                :: (if showLeave then
+                        [ button_ cfg.labels.leave cfg.onLeave False .leave ]
+
+                    else
+                        []
+                   )
     in
     case c.state of
         HostLost ->
-            bar warning
-                [ span [] [ text (cfg.labels.hostLost ++ countdown) ]
-                , button_ cfg.labels.continueSolo cfg.onContinueSolo True .continueSolo
-                , button_ cfg.labels.leave cfg.onLeave False .leave
-                ]
+            bar warning (span [] [ text (cfg.labels.hostLost ++ countdown) ] :: lostButtons)
 
         Migrating ->
-            bar warning
-                [ span [] [ text cfg.labels.migrating ]
-                , button_ cfg.labels.leave cfg.onLeave False .leave
-                ]
+            bar warning (span [] [ text cfg.labels.migrating ] :: lostButtons)
 
         Reconnecting ->
             bar warning [ span [] [ text cfg.labels.reconnecting ] ]

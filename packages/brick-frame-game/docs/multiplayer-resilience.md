@@ -133,6 +133,9 @@ MultiplayerUI.viewConnectionBanner
 ```elm
 viewConnectionBanner : ConnectionBannerConfig msg -> Html msg
 viewConnectionBannerWithHints : Maybe ConnectionHints -> ConnectionBannerConfig msg -> Html msg
+viewConnectionBannerWith :
+    { hints : Maybe ConnectionHints, showLeave : Bool }
+    -> ConnectionBannerConfig msg -> Html msg
 
 type alias ConnectionHints =
     { continueSolo : XboxHints.Button, leave : XboxHints.Button }
@@ -160,9 +163,22 @@ buttons. The game maps the buttons itself: while `connection.state` is
 case ( model.connection.state, pressed ) of
     ( Multiplayer.HostLost, Start ) -> update ContinueSolo model
     ( Multiplayer.HostLost, View ) -> update LeaveRoom model
+    ( Multiplayer.Migrating, Start ) -> update ContinueSolo model
     ( Multiplayer.Migrating, View ) -> update LeaveRoom model
     _ -> gameplayGamepad pressed model
 ```
+
+While this page is taking the room over (`Migrating`) the banner offers
+Continue solo as well as Leave: a takeover can hang on a slow network, and
+leaving mid-takeover is safe (the runtime stops the new broadcaster and its
+retries, reports no room, and the next in line takes the room).
+
+On a page where leaving the room and continuing solo are the same thing
+(e.g. a vehicle editor reached from a race), use
+`viewConnectionBannerWith { hints = hints, showLeave = False } config`: the
+banner then shows only Continue solo while the host is lost or the room is
+being taken over, and `onLeave` is never sent (`viewConnectionBanner` and
+`viewConnectionBannerWithHints` are `showLeave = True`).
 
 It renders nothing while all is well. In the lobby,
 `MultiplayerUI.viewRosterWithConnection { connection, reconnectingLabel }

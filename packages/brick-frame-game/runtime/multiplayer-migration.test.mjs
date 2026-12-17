@@ -219,3 +219,28 @@ test('a frozen host that saw its channels close before its signalling still step
   assert.equal(host.state().mySlot, 1)
   assert.equal(b.conn().state, 'connected')
 })
+
+test('leaving while taking the room over ends it quietly: no room, no further takeover', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a, b] } = await openRoom(env, clock)
+  let release
+  env.hub.gate = new Promise((resolve) => { release = resolve })
+  gone(host)
+  await clock.run(MP_TIMING.GRACE_UNEXPLAINED_MS + 500)
+  assert.equal(a.conn().state, 'migrating')
+  // Continue solo (or Leave) mid-takeover.
+  a.mgr.leaveRoom()
+  assert.equal(a.state().roomId, '', 'Elm hears of no room')
+  assert.equal(a.state().role, '')
+  assert.equal(a.conn().state, 'none')
+  const statesAfterLeave = a.states.length
+  const connsAfterLeave = a.conns.length
+  env.hub.gate = null
+  release()
+  await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 40, 1000)
+  assert.equal(a.states.length, statesAfterLeave, 'the cancelled takeover says nothing')
+  assert.equal(a.conns.length, connsAfterLeave)
+  assert.equal(b.state().role, 'host', 'the next in line takes the room')
+  assert.equal(b.conn().state, 'connected')
+})
