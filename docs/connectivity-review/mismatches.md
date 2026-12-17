@@ -28,6 +28,8 @@ Total: 176 geometry mismatches over 111 parts; 21 name-list problems; 11 missing
 
 **After P4 (hinge / turntable / ball / bar-hole connection types, Joint + Health rewrite, see PLAN.md "P4 result"):** KnownMismatches is **empty** (the 6 hinge clip-count rows became hinge points checked by the new `hinge missing`/`hinge extra` rules; 2430's swivel pin is its `HingeMale SwivelHinge` point). PartNameListsTest baseline 17 → 0 (Gear.Joint's four name lists are gone). New per-issue allow-list rows: ball/socket count for 2736, 6628, 53585, 92013, 60176 (their balls and sockets are drawn without ball primitives; centres measured); 4081b's and the chain ends'/64644's clip-count rows went (they are bar holes now, checked against `HollowStudBore` by `bar hole missing`/`bar hole extra`).
 
+**After P5 (studio consumer fixes, see PLAN.md "P5 result"):** KnownMismatches and PartNameListsTest stay empty (P5 is consumer-only; PartNameListsTest no longer lists Gear.Components or Studio.GearAlign, which now read the table). **Chunk 6's classifier findings are done:** the fallback (`Connectivity.extractFallbackConnectivity`) reads the generated `LDraw.PrimitiveClass` (this tool's PRIMITIVES table) and has a new fallback-vs-facts test (`FallbackFactsTest`) over all 317 curated parts with an **empty** baseline. **Chunk 7's studio items are done** (all-box collision, one stud-grid rule, Components/Meshes/GearAlign from the table, bounds unification, latched snap filter, Simulation comments, Data.gearParts turntable holes).
+
 By issue: box differs 84, bar (candidate) count 16, anti-stud not next to a tube 13, clip count 12, axle hole extra 11, axle hole missing 9, stud missing 6, pin hole extra 5, anti-stud missing 4, pin hole missing 4, stud extra 3, axle missing 2, pin extra 2, pin friction differs 2, pin missing 1, axle hole wrong type 1, axle extra 1
 
 ## Method
@@ -324,6 +326,8 @@ Missing table entries (CuratedCoverageTest allow-list, "pending chunk review"): 
 3003b 3004b 3005b 32072 32498 3794 3829 50945 6014 94925 have no geometry facts. Review them by hand or add them to the catalog.
 
 ### Connectivity.classifySubfile (fallback) vs the vetted primitive list
+
+> **Done in P5:** `classifySubfile` is gone. The fallback classifies primitives by the generated `LDraw.PrimitiveClass` (from this tool's PRIMITIVES table) and `Connectivity.primitiveKindByName` (the same rules, checked against every generated entry), decides axles per coaxial run, and is compared with the facts on every curated part by `FallbackFactsTest` (empty baseline). The rows below are the chunk 0 record.
 
 These rows list primitives that the fallback classifies differently from chunk 0, or not at all. The fallback treats every `axlehol*` and `axl*ho*` name as an axle *hole*. But axle bodies are drawn with `axlehol8` or `axleho10` (plus `axlehol2`/`axlehol9`), so fallback extraction of any axle without a table entry, including the axle halves of axle pins, yields TechnicAxleFemale points.
 
