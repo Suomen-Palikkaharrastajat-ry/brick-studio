@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { RELOAD_DELAY_MS, initWebglRecovery, needsRecovery } from './webgl-recovery.js'
-import { createNotice } from './notice.js'
+import { NOTICE_FONT_SIZE, createNotice } from './notice.js'
 
 function canvas({ connected = true, recovery = null } = {}) {
   return {
@@ -186,4 +186,24 @@ test('the notice replaces the previous one and a plain one times out', () => {
   notice.show('three')
   timeouts.at(-1)()
   assert.equal(appended.length, 0)
+})
+
+test('the notice scales with the viewport from a 14px phone minimum', () => {
+  const made = []
+  const doc = {
+    body: { appendChild() {} },
+    createElement: () => {
+      const el = { style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }
+      made.push(el)
+      return el
+    },
+  }
+  createNotice(doc, { setTimeout() {}, clearTimeout() {} }).show('hello', { label: 'Go', onClick() {} })
+  const [box, , button] = made
+  assert.match(NOTICE_FONT_SIZE, /^clamp\(14px, .*vmin.*, 20px\)$/)
+  assert.ok(box.style.cssText.includes(`font-size:${NOTICE_FONT_SIZE};`))
+  // The size comes after the `font` shorthand, which would otherwise reset it.
+  assert.ok(box.style.cssText.indexOf('font-size:') > box.style.cssText.indexOf('font:'))
+  assert.doesNotMatch(box.style.cssText, /padding:[^;]*px|gap:\d+px|border-radius:\d+px/)
+  assert.match(button.style.cssText, /font:inherit;padding:[\d.]+em [\d.]+em;border-radius:[\d.]+em/)
 })
