@@ -167,11 +167,15 @@ knownGears =
     , gear "3650.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
     , gear "3650b.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
     , gear "3650c.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
-    , gear "18938.dat" 60 75.0 "TurntableGear" "AxisY" True True (turntableOffsets 40 0)
+    , -- Turntables list no holes: `holes` are holes along the gear axis, and
+      -- the turntables' pin holes run across it (18938: along X at
+      -- (+-40, -20, {-20, 0, 20}); 99009 / 99010: along Z at (+-20, +-20, 0)).
+      -- Their pins and axles come from the connection table (LDraw.Connectivity).
+      gear "18938.dat" 60 75.0 "TurntableGear" "AxisY" True True []
     , -- 99009 is the stationary turntable base. It is recognized as a gear
       -- feature for catalog completeness and connectivity, but is not a motor.
-      gear "99009.dat" 28 35.0 "TurntableGear" "AxisY" False False (turntableOffsets 20 0)
-    , gear "99010.dat" 28 35.0 "TurntableGear" "AxisY" True True (turntableOffsets 20 (-10))
+      gear "99009.dat" 28 35.0 "TurntableGear" "AxisY" False False []
+    , gear "99010.dat" 28 35.0 "TurntableGear" "AxisY" True True []
     ]
   where
     gear = GearSpec
@@ -180,7 +184,6 @@ knownGears =
     pinHoles24 = map (uncurry pin) [(10, 10), (-10, 10), (-10, -10), (10, -10)]
     axleHoles40 = map (uncurry axle) [(0, 20), (0, -20), (20, 0), (-20, 0)]
     pinHoles40 = map (uncurry pin) [(10, 10), (-10, 10), (-10, -10), (10, -10), (10, 30), (-10, 30), (10, -30), (-10, -30), (30, 10), (-30, 10), (30, -10), (-30, -10)]
-    turntableOffsets x y = map (uncurry pin) [(x, y), (-x, y)]
 
 knownExampleModels :: [(Text, Text)]
 knownExampleModels =

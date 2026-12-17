@@ -518,9 +518,9 @@ gearParts =
     , { partFile = "3650.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3650b.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3650c.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
-    , { partFile = "18938.dat", teeth = 60, pitchRadius = 75.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [ { kind = PinHole, x = 40.0, y = 0.0 }, { kind = PinHole, x = -40.0, y = 0.0 } ] }
-    , { partFile = "99009.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = False, rotates = False, holes = [ { kind = PinHole, x = 20.0, y = 0.0 }, { kind = PinHole, x = -20.0, y = 0.0 } ] }
-    , { partFile = "99010.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [ { kind = PinHole, x = 20.0, y = -10.0 }, { kind = PinHole, x = -20.0, y = -10.0 } ] }
+    , { partFile = "18938.dat", teeth = 60, pitchRadius = 75.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [] }
+    , { partFile = "99009.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = False, rotates = False, holes = [] }
+    , { partFile = "99010.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [] }
     ]
 
 
