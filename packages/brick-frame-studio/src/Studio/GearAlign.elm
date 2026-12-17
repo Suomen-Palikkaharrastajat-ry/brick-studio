@@ -1,4 +1,4 @@
-module Studio.GearAlign exposing (alignmentCommands, alignmentCommandsKeeping, axleParts)
+module Studio.GearAlign exposing (alignmentCommands, alignmentCommandsKeeping)
 
 {-| Tooth alignment of gears that a committed edit has just meshed.
 
@@ -407,24 +407,16 @@ axleOf placement =
     }
 
 
-{-| The cross axles `isAxle` always accepts.
--}
-axleParts : List String
-axleParts =
-    [ "3704.dat", "3705.dat", "3706.dat", "3707.dat" ]
-
-
-{-| Axle parts: the cross axles, and any catalogued part with an axle male along
-its local X. Names are compared as `Connectivity.canonicalPart`s, so case,
-`\\` paths and moved names (LDraw.MovedParts) do not matter.
+{-| Axle parts: any catalogued part with an axle male along its local X (the
+cross axles 3704–3707 among them). Names are looked up through
+`Connectivity.knownCatalogPart`, so case, `\\` paths and moved names
+(LDraw.MovedParts) do not matter.
 -}
 isAxle : String -> Bool
 isAxle part =
-    List.member (Connectivity.canonicalPart part ++ ".dat") axleParts
-        || (Connectivity.knownCatalogPart part
-                |> Maybe.map (.connections >> List.any axleMaleAlongX)
-                |> Maybe.withDefault False
-           )
+    Connectivity.knownCatalogPart part
+        |> Maybe.map (.connections >> List.any axleMaleAlongX)
+        |> Maybe.withDefault False
 
 
 axleMaleAlongX : Connectivity.ConnectionPoint -> Bool

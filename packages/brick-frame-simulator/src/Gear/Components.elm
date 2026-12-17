@@ -10,24 +10,36 @@ module Gear.Components exposing
 LDraw part tree.
 -}
 
-import Dict exposing (Dict)
+import Data
+import Dict
+import LDraw.Connectivity as Connectivity exposing (ConnectionType(..), PartConnectivity)
 import LDraw.Resolve exposing (PartCache, PartStatus(..))
 import LDraw.Types exposing (LDrawLine(..))
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3)
+import Set exposing (Set)
 
 
+{-| What a drivetrain component does: an axle-like shaft (axles and pins, which
+turn what they pass through) or a beam (pin holes only, which pins turn in).
+-}
 type ComponentKind
     = AxleLike
     | Beam
 
 
+{-| A part file (`"3706.dat"`) and its kind.
+-}
 type alias ComponentSpec =
     { partFile : String
     , kind : ComponentKind
     }
 
 
+{-| One component found in a model: its world origin, its shaft axis in world
+space (the first axle or pin male point's normal, else the part's local X: LDraw
+axles and pins lie along X) and its world matrix.
+-}
 type alias ComponentInstance =
     { kind : ComponentKind
     , partFile : String
@@ -38,43 +50,103 @@ type alias ComponentInstance =
     }
 
 
+{-| The components, derived from the connection table
+(`Connectivity.knownCatalogEntry`, so moved names resolve through
+`Connectivity.canonicalPart` in `extractComponents`):
+
+  - `AxleLike`: a part with an axle or pin male point and no anti-studs (axles,
+    pins, axle-pins; studded bricks and plates with a pin are not shafts);
+  - `Beam`: a part with pin holes, no male Technic points, that is not a gear,
+    turntable or wheel (liftarms, Technic beams and bricks, beam 1 18654).
+
+-}
 defaultSpecs : List ComponentSpec
 defaultSpecs =
-    [ -- Common cross-axles
-      { partFile = "3704.dat", kind = AxleLike }
-    , { partFile = "3705.dat", kind = AxleLike }
-    , { partFile = "3706.dat", kind = AxleLike }
-    , { partFile = "3707.dat", kind = AxleLike }
-    , { partFile = "4519.dat", kind = AxleLike }
-    , { partFile = "32209.dat", kind = AxleLike }
-    , { partFile = "6587.dat", kind = AxleLike }
-    , { partFile = "18654.dat", kind = AxleLike }
-    , { partFile = "44294.dat", kind = AxleLike }
-    , { partFile = "55013.dat", kind = AxleLike }
-    , { partFile = "60485.dat", kind = AxleLike }
-    , { partFile = "87083.dat", kind = AxleLike }
-    , -- Common pins / pin-axle connectors (trackable as axle-like shafts)
-      { partFile = "2780.dat", kind = AxleLike }
-    , { partFile = "3673.dat", kind = AxleLike }
-    , { partFile = "3749.dat", kind = AxleLike }
-    , { partFile = "4274.dat", kind = AxleLike }
-    , { partFile = "89678.dat", kind = AxleLike }
-    , { partFile = "6558.dat", kind = AxleLike }
-    , { partFile = "43093.dat", kind = AxleLike }
-    , -- Common beams and liftarms
-      { partFile = "32316.dat", kind = Beam }
-    , { partFile = "32523.dat", kind = Beam }
-    , { partFile = "32524.dat", kind = Beam }
-    , { partFile = "32525.dat", kind = Beam }
-    , { partFile = "32526.dat", kind = Beam }
-    , { partFile = "32527.dat", kind = Beam }
-    , { partFile = "32528.dat", kind = Beam }
-    , { partFile = "3709b.dat", kind = Beam }
-    , { partFile = "3894.dat", kind = Beam }
-    , { partFile = "40490.dat", kind = Beam }
-    ]
+    let
+        gearFiles =
+            Set.fromList (List.map .partFile Data.gearParts)
+    in
+    Connectivity.knownCatalogKeys
+        |> List.filterMap
+            (\key ->
+                Connectivity.knownCatalogEntry key
+                    |> Maybe.andThen (kindOf gearFiles (key ++ ".dat"))
+                    |> Maybe.map (\kind -> { partFile = key ++ ".dat", kind = kind })
+            )
 
 
+kindOf : Set String -> String -> PartConnectivity -> Maybe ComponentKind
+kindOf gearFiles file conn =
+    let
+        has predicate =
+            List.any (\point -> predicate point.connType) conn.connections
+    in
+    if has isMaleShaft && not (has ((==) AntiStud)) then
+        Just AxleLike
+
+    else if
+        has isPinHole
+            && not (has isMaleShaft)
+            && not (Set.member file gearFiles)
+            && not (has isWheel)
+    then
+        Just Beam
+
+    else
+        Nothing
+
+
+isMaleShaft : ConnectionType -> Bool
+isMaleShaft connType =
+    case connType of
+        TechnicAxleMale _ ->
+            True
+
+        TechnicPinMale _ ->
+            True
+
+        _ ->
+            False
+
+
+isPinHole : ConnectionType -> Bool
+isPinHole connType =
+    case connType of
+        TechnicPinFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+isWheel : ConnectionType -> Bool
+isWheel connType =
+    case connType of
+        WheelRim _ ->
+            True
+
+        WheelTire _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The local shaft axis of a part: its first axle or pin male point's normal,
+else local X.
+-}
+shaftAxis : String -> Vec3
+shaftAxis file =
+    Connectivity.knownCatalogPart file
+        |> Maybe.andThen (.connections >> List.filter (.connType >> isMaleShaft) >> List.head)
+        |> Maybe.map .normal
+        |> Maybe.withDefault (Vec3.vec3 1 0 0)
+
+
+{-| Walk a model's lines (into loaded sub-files) and collect every placement of
+a spec'd part. Part names match by `Connectivity.canonicalPart`, so case, `\\`
+paths and moved names do not matter.
+-}
 extractComponents : List ComponentSpec -> List LDrawLine -> PartCache -> List ComponentInstance
 extractComponents specs lines cache =
     walkLines specs lines cache 15 Mat4.identity []
@@ -108,7 +180,7 @@ walkLine specs cache parentColor worldMat line acc =
                             Mat4.transform combinedMat (Vec3.vec3 0 0 0)
 
                         axisEnd =
-                            Mat4.transform combinedMat (Vec3.vec3 0 0 1)
+                            Mat4.transform combinedMat (shaftAxis file)
 
                         rawAxis =
                             Vec3.sub axisEnd origin
@@ -118,7 +190,7 @@ walkLine specs cache parentColor worldMat line acc =
 
                         axis =
                             if axisLen < 1.0e-6 then
-                                Vec3.vec3 0 0 1
+                                Vec3.vec3 1 0 0
 
                             else
                                 Vec3.scale (1 / axisLen) rawAxis
@@ -146,6 +218,10 @@ walkLine specs cache parentColor worldMat line acc =
 
 matchSpec : List ComponentSpec -> String -> Maybe ComponentSpec
 matchSpec specs file =
+    let
+        canonicalFile =
+            Connectivity.canonicalPart file ++ ".dat"
+    in
     specs
-        |> List.filter (\spec -> spec.partFile == file)
+        |> List.filter (\spec -> spec.partFile == file || spec.partFile == canonicalFile)
         |> List.head

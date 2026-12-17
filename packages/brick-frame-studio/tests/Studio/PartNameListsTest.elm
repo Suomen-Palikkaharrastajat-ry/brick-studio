@@ -1,7 +1,7 @@
 module Studio.PartNameListsTest exposing (suite)
 
-{-| Guard: the hand-kept part name lists (the gear table Data.gearParts, Gear.Detect's bevel profiles,
-Gear.Components.defaultSpecs and Studio.GearAlign.axleParts) only name parts
+{-| Guard: the hand-kept part name lists (the gear table Data.gearParts and
+Gear.Detect's bevel profiles) only name parts
 that are visible in brick-catalog's curated list (or are LDraw.MovedParts
 aliases of curated parts) and have a Connectivity.knownCatalogPart entry (own
 or through an alias). A name the catalog has hidden as "moved to" another file
@@ -17,25 +17,21 @@ longer occur.
 import Data
 import Dict
 import Expect
-import Gear.Components
 import Gear.Detect
 import LDraw.Connectivity as Connectivity exposing (knownCatalogPart)
 import LDraw.PartGeometryFacts as Facts
 import Set
-import Studio.GearAlign as GearAlign
 import Test exposing (Test, describe, test)
 
 
-{-| Each list with its name. Only `.dat` names are checked. (Gear.Joint no
-longer keeps lists: it reads hinge, turntable, ball and pin points from the
-connection table.)
+{-| Each list with its name. Only `.dat` names are checked. (Gear.Joint,
+Gear.Components and Studio.GearAlign no longer keep lists: they read hinge,
+turntable, ball, pin and axle points from the connection table.)
 -}
 lists : List ( String, List String )
 lists =
     [ ( "Data.gearParts", List.map .partFile Data.gearParts )
     , ( "Gear.Detect.singleBevelProfileParts", Gear.Detect.singleBevelProfileParts )
-    , ( "Gear.Components.defaultSpecs", List.map .partFile Gear.Components.defaultSpecs )
-    , ( "Studio.GearAlign.axleParts", GearAlign.axleParts )
     ]
 
 

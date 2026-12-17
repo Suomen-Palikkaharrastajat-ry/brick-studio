@@ -745,6 +745,13 @@ partsAreStudConnected ptsA ptsB =
         List.any (\ptA -> List.any (\ptB -> arePointsStudConnected ptA ptB) ptsB) ptsA
 
 
+{-| Whether two mated connection points hold their parts together so that they
+turn as one: studs in anti-studs, a friction pin in a pin hole, an axle in an
+axle hole (each within 1 LDU of the other's axis and along its length), a clip
+or bar hole on a bar, a tyre on a rim, and mated rotational pairs (rigid at the
+current angle). Not rigid, on purpose: an axle in a round pin hole and a
+frictionless pin in a pin hole (they spin freely), and anything else.
+-}
 arePointsRigidlyConnected : Connectivity.WorldConnectionPoint -> Connectivity.WorldConnectionPoint -> Bool
 arePointsRigidlyConnected ptA ptB =
     case ( ptA.connType, ptB.connType ) of
