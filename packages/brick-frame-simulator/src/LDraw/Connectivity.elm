@@ -1,13 +1,17 @@
 module LDraw.Connectivity exposing
-    ( BoundingBox3D
+    ( BallSize(..)
+    , BoundingBox3D
     , CollisionMode(..)
     , ConnectionPoint
     , ConnectionType(..)
+    , HingeStyle(..)
     , OBB
     , PartConnectivity
+    , RotationalJoint(..)
     , SnapCandidate
     , SnapGuide(..)
     , SnapPriority(..)
+    , TurntableSize(..)
     , WorldConnectionPoint
     , alignedContactCount
     , canonicalPart
@@ -18,6 +22,7 @@ module LDraw.Connectivity exposing
     , extractPartConnectivity
     , invertRigid
     , isCompatible
+    , isRotational
     , isSnapColliding
     , isStudded
     , isUpright
@@ -30,6 +35,7 @@ module LDraw.Connectivity exposing
     , makeSlope
     , makeTire
     , makeWheelRim
+    , rotationalJoint
     , setGuideColliding
     , snapEnterDistance
     , snapReleaseDistance
@@ -51,8 +57,8 @@ module LDraw.Connectivity exposing
 {-| Procedural connection point detection, magnetic snapping, and 3D SAT
 bounding volume collision detection for LDraw models.
 
-Supports studs, anti-studs, Technic pins and axles, clips, bars, and ball
-joints.
+Supports studs, anti-studs, Technic pins and axles, clips, bars, bar holes
+(hollow studs), hinges, turntables, and ball joints.
 
 -}
 
@@ -75,10 +81,59 @@ type ConnectionType
     | TechnicAxleFemale { length : Float }
     | ClipMale { width : Float }
     | BarFemale { diameter : Float }
-    | BallMale
-    | BallSocketFemale
+    | BarHole { diameter : Float }
+    | HingeMale HingeStyle
+    | HingeFemale HingeStyle
+    | TurntableTop TurntableSize
+    | TurntableBase TurntableSize
+    | BallMale BallSize
+    | BallSocketFemale BallSize
     | WheelRim { diameter : Float }
     | WheelTire { diameter : Float }
+
+
+{-| Hinge families: only halves of the same style mate.
+
+  - `FingerHinge`: plates with 2/3 fingers on the end (4275b / 4276b), free.
+  - `ClickHinge`: locking (click) hinges (44301a / 44302a, 44568 / 44570), 22.5° clicks.
+  - `SwivelHinge`: swivel plates on a vertical pin (2429 / 2430), free.
+  - `BrickHinge`: hinge brick base and top (3937 / 3938), free.
+
+-}
+type HingeStyle
+    = FingerHinge
+    | ClickHinge
+    | SwivelHinge
+    | BrickHinge
+
+
+{-| Turntable sizes: only a top and a base of the same size mate.
+-}
+type TurntableSize
+    = Plate2x2
+    | Technic28
+    | Technic60
+
+
+{-| Ball joint sizes: only a ball and a socket of the same size mate.
+
+  - `Joint8`: the 8 LDU ball joint of 14417 / 14418.
+  - `Towball`: the r8 tow ball of 2736 / 6628 and the type 3 socket of 92013.
+  - `Constraction`: the r12.8 Constraction ball 53585 and socket 60176.
+
+-}
+type BallSize
+    = Joint8
+    | Towball
+    | Constraction
+
+
+{-| The degree of freedom of a mated rotational pair (see `rotationalJoint`).
+-}
+type RotationalJoint
+    = HingeJoint HingeStyle
+    | TurntableJoint TurntableSize
+    | BallJoint BallSize
 
 
 {-| A local connection site on a part.
@@ -221,14 +276,108 @@ canConnect a b =
         ( ClipMale _, BarFemale _ ) ->
             True
 
-        ( BallMale, BallSocketFemale ) ->
-            True
+        ( BarFemale bar, BarHole hole ) ->
+            abs (bar.diameter - hole.diameter) <= 0.5
+
+        ( HingeMale s, HingeFemale t ) ->
+            s == t
+
+        ( TurntableTop top, TurntableBase base ) ->
+            top == base
+
+        ( BallMale ball, BallSocketFemale socket ) ->
+            ball == socket
 
         ( WheelRim r, WheelTire t ) ->
             abs (r.diameter - t.diameter) <= 2.5
 
         _ ->
             False
+
+
+{-| Whether a connection type is one half of a rotational joint: a hinge, a
+turntable, or a ball joint.
+-}
+isRotational : ConnectionType -> Bool
+isRotational conn =
+    case conn of
+        HingeMale _ ->
+            True
+
+        HingeFemale _ ->
+            True
+
+        TurntableTop _ ->
+            True
+
+        TurntableBase _ ->
+            True
+
+        BallMale _ ->
+            True
+
+        BallSocketFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The joint two placed connection points form when they are mated halves of a
+hinge, a turntable, or a ball joint: compatible types, positions within 1 LDU,
+and, for hinges and turntables, parallel axes (|n·n| > 0.9; a ball turns any
+way). Order does not matter.
+-}
+rotationalJoint : WorldConnectionPoint -> WorldConnectionPoint -> Maybe RotationalJoint
+rotationalJoint a b =
+    let
+        together =
+            Vec3.distance a.worldPosition b.worldPosition <= 1.0
+
+        parallel =
+            abs (Vec3.dot a.worldNormal b.worldNormal) > 0.9
+    in
+    if not (together && isRotational a.connType && isCompatible a.connType b.connType) then
+        Nothing
+
+    else
+        case a.connType of
+            HingeMale style ->
+                if parallel then
+                    Just (HingeJoint style)
+
+                else
+                    Nothing
+
+            HingeFemale style ->
+                if parallel then
+                    Just (HingeJoint style)
+
+                else
+                    Nothing
+
+            TurntableTop size ->
+                if parallel then
+                    Just (TurntableJoint size)
+
+                else
+                    Nothing
+
+            TurntableBase size ->
+                if parallel then
+                    Just (TurntableJoint size)
+
+                else
+                    Nothing
+
+            BallMale size ->
+                Just (BallJoint size)
+
+            BallSocketFemale size ->
+                Just (BallJoint size)
+
+            _ ->
+                Nothing
 
 
 isAxleMale : ConnectionType -> Bool
@@ -262,6 +411,7 @@ connectionPairBias dragged target =
     else if
         (isAxleMale dragged && isAxleFemale target)
             || (isAxleFemale dragged && isAxleMale target)
+            || (isRotational dragged && isCompatible dragged target)
     then
         -3.0
 
@@ -845,16 +995,29 @@ isDirectional conn =
         BarFemale _ ->
             True
 
-        BallMale ->
+        BarHole _ ->
             True
 
-        BallSocketFemale ->
+        TurntableTop _ ->
+            True
+
+        TurntableBase _ ->
+            True
+
+        BallMale _ ->
+            True
+
+        BallSocketFemale _ ->
             True
 
         _ ->
             False
 
 
+{-| Axis-like connections whose normal is sign-free: a pin, an axle, a bar or a
+hinge's pivot axis seat either way round. Turntables and balls stay one-sided
+(their normals face each other when mated).
+-}
 isBidirectionalAxis : ConnectionType -> Bool
 isBidirectionalAxis conn =
     case conn of
@@ -874,6 +1037,15 @@ isBidirectionalAxis conn =
             True
 
         BarFemale _ ->
+            True
+
+        BarHole _ ->
+            True
+
+        HingeMale _ ->
+            True
+
+        HingeFemale _ ->
             True
 
         WheelRim _ ->
@@ -1424,11 +1596,14 @@ classifySubfile sub =
     else if String.contains "bar" file then
         Just ( BarFemale { diameter = 4.0 }, vec3 0 1 0, vec3 1 0 0 )
 
-    else if String.contains "joint8ball" file || String.contains "towball" file then
-        Just ( BallMale, vec3 0 -1 0, vec3 1 0 0 )
+    else if String.contains "joint8ball" file then
+        Just ( BallMale Joint8, vec3 0 -1 0, vec3 1 0 0 )
+
+    else if String.contains "towball" file then
+        Just ( BallMale Towball, vec3 0 -1 0, vec3 1 0 0 )
 
     else if String.contains "joint8socket" file then
-        Just ( BallSocketFemale, vec3 0 1 0, vec3 1 0 0 )
+        Just ( BallSocketFemale Joint8, vec3 0 1 0, vec3 1 0 0 )
 
     else
         Nothing
@@ -2311,8 +2486,8 @@ knownCatalogEntry name =
             Just (makeBrick 1 1 8 "6141.dat")
 
         "85861" ->
-            -- Plate 1 x 1 Round with open stud
-            Just (makeBrick 1 1 8 "85861.dat")
+            -- Plate 1 x 1 Round with open stud (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 8 "85861.dat"))
 
         "32828" ->
             -- Plate 1 x 1 Round with Horizontal 3.2 Shaft / Bar 1L with Hollow Stud
@@ -2323,8 +2498,8 @@ knownCatalogEntry name =
             Just (makeBrick 1 1 24 "3062a.dat")
 
         "3062b" ->
-            -- Brick 1 x 1 Round
-            Just (makeBrick 1 1 24 "3062b.dat")
+            -- Brick 1 x 1 Round with open stud (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 24 "3062b.dat"))
 
         "3700" ->
             Just (makeTechnicBrick 2 "3700.dat")
@@ -2620,10 +2795,13 @@ knownCatalogEntry name =
             Just
                 { part = "18938.dat"
                 , connections =
-                    List.concat
-                        (List.indexedMap hole
-                            [ ( 40, -20 ), ( 40, 0 ), ( 40, 20 ), ( -40, -20 ), ( -40, 0 ), ( -40, 20 ) ]
-                        )
+                    -- the turntable pivot about Y at the origin (its base 18939 is not
+                    -- curated; the point is harmless until it is)
+                    hingeAt 60 (TurntableTop Technic60) (vec3 0 0 0) (vec3 0 1 0) (vec3 1 0 0)
+                        :: List.concat
+                            (List.indexedMap hole
+                                [ ( 40, -20 ), ( 40, 0 ), ( 40, 20 ), ( -40, -20 ), ( -40, 0 ), ( -40, 20 ) ]
+                            )
                 , boundingBoxes = [ boxOf -77 -30 -77 77 10 77 ]
                 }
 
@@ -2920,7 +3098,9 @@ knownCatalogEntry name =
             in
             Just
                 { part = "99009.dat"
-                , connections = pinHoles
+                , connections =
+                    -- the top (99010) turns on it about Y; mated halves share an origin
+                    hingeAt 60 (TurntableBase Technic28) (vec3 0 0 0) (vec3 0 -1 0) (vec3 1 0 0) :: pinHoles
                 , boundingBoxes =
                     -- the geometry's faces (no teeth at the bottom)
                     [ boxOf -29 -4 -27 29 29 27 ]
@@ -2937,7 +3117,7 @@ knownCatalogEntry name =
             in
             Just
                 { part = "99010.dat"
-                , connections = pinHoles
+                , connections = hingeAt 60 (TurntableTop Technic28) (vec3 0 0 0) (vec3 0 1 0) (vec3 1 0 0) :: pinHoles
                 , boundingBoxes =
                     -- pitch radius across, the geometry's Y extent (Health exempts
                     -- the 99009 / 99010 pair)
@@ -3192,7 +3372,7 @@ knownCatalogEntry name =
 
                 ball =
                     { id = 50
-                    , connType = BallMale
+                    , connType = BallMale Joint8
                     , localPosition = vec3 0 4 -20
                     , normal = vec3 0 0 -1
                     , tangent = vec3 1 0 0
@@ -3209,7 +3389,7 @@ knownCatalogEntry name =
                 -- joint8socket1 at (30, 4, 0): the ball centre, opening toward +X
                 socket =
                     { id = 50
-                    , connType = BallSocketFemale
+                    , connType = BallSocketFemale Joint8
                     , localPosition = vec3 30 4 0
                     , normal = vec3 1 0 0
                     , tangent = vec3 0 1 0
@@ -3485,11 +3665,16 @@ knownCatalogEntry name =
             -- ceiling Y 11, inner walls x ±6). The underside curves from Y 24 at
             -- z −10 up to Y 2 at z −67. Boxes: the studded part over the curve's
             -- low end (it reaches the bottom), the hollow-stud end, the plate end.
+            -- The hollow studs hold bars: z −40's bore runs down to Y 13, z −60's is
+            -- the stud only.
             Just
-                (makePart "13547.dat"
-                    [ vec3 0 8 0, vec3 0 8 -20, vec3 0 0 -40, vec3 0 0 -60 ]
-                    [ vec3 0 16 0 ]
-                    [ boxOf -10 4 -30 10 24 -10, boxOf -10 -4 -70 10 22 -30, boxOf -10 4 -10 10 16 10 ]
+                (withConnections
+                    [ barHoleAt 40 (vec3 0 9 -40) (vec3 0 -1 0), barHoleAt 41 (vec3 0 -4 -60) (vec3 0 -1 0) ]
+                    (makePart "13547.dat"
+                        [ vec3 0 8 0, vec3 0 8 -20, vec3 0 0 -40, vec3 0 0 -60 ]
+                        [ vec3 0 16 0 ]
+                        [ boxOf -10 4 -30 10 24 -10, boxOf -10 -4 -70 10 22 -30, boxOf -10 4 -10 10 16 10 ]
+                    )
                 )
 
         "41769a" ->
@@ -3521,13 +3706,22 @@ knownCatalogEntry name =
             Just (makeInvertedSlope 2 2 "3660b.dat")
 
         "3747b" ->
-            -- Slope 33 3 x 2 inverted
-            Just (makeInvertedSlope 2 3 "3747b.dat")
+            -- Slope 33 3 x 2 inverted: the middle row's hollow studs have bores down
+            -- to Y 14 that hold bars
+            Just
+                (withConnections
+                    [ barHoleAt 40 (vec3 -10 10 -20) (vec3 0 -1 0), barHoleAt 41 (vec3 10 10 -20) (vec3 0 -1 0) ]
+                    (makeInvertedSlope 2 3 "3747b.dat")
+                )
 
         "24201" ->
-            -- Slope curved 2 x 1 inverted: two hollow studs, the front one a plate
-            -- lower; the underside has no flat face, so no anti-studs
-            Just (makePart "24201.dat" [ vec3 0 0 0, vec3 0 8 20 ] [] [ boxOf -10 -4 -10 10 16 30 ])
+            -- Slope curved 2 x 1 inverted: two hollow studs (each holds a bar end), the
+            -- front one a plate lower; the underside has no flat face, so no anti-studs
+            Just
+                (withConnections
+                    [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0), barHoleAt 41 (vec3 0 4 20) (vec3 0 -1 0) ]
+                    (makePart "24201.dat" [ vec3 0 0 0, vec3 0 8 20 ] [] [ boxOf -10 -4 -10 10 16 30 ])
+                )
 
         "98283" ->
             -- Brick 1 x 2 with masonry profile
@@ -3578,8 +3772,9 @@ knownCatalogEntry name =
                 )
 
         "4589" ->
-            -- Cone 1 x 1: axle hole below the hollow stud's bore (Y 12..18)
-            Just (withConnections (verticalAxleHole 300 15 6) (makeBrick 1 1 24 "4589.dat"))
+            -- Cone 1 x 1: the hollow stud's bore (Y −4..12) holds a bar (its end point 4
+            -- LDU above the bore's floor), an axle hole below it (Y 12..18)
+            Just (withConnections (barHoleAt 40 (vec3 0 8 0) (vec3 0 -1 0) :: verticalAxleHole 300 15 6) (makeBrick 1 1 24 "4589.dat"))
 
         "3942c" ->
             -- Cone 2 x 2 x 2: one centre top stud, no centre anti-stud
@@ -3601,8 +3796,8 @@ knownCatalogEntry name =
                 )
 
         "43888" ->
-            -- Brick 1 x 1 x 6 round pillar
-            Just (makeBrick 1 1 144 "43888.dat")
+            -- Brick 1 x 1 x 6 round pillar (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 144 "43888.dat"))
 
         "87994" ->
             -- Bar 3L
@@ -3733,8 +3928,9 @@ knownCatalogEntry name =
             Just (makeBrick 2 1 72 "60593.dat")
 
         "59900" ->
-            -- Cone 1 x 1 with top groove: axle hole below the hollow stud's bore (Y 8..18)
-            Just (withConnections (verticalAxleHole 300 13 10) (makeBrick 1 1 24 "59900.dat"))
+            -- Cone 1 x 1 with top groove: the hollow stud's bore (Y −4..8) holds a bar,
+            -- an axle hole below it (Y 8..18)
+            Just (withConnections (barHoleAt 40 (vec3 0 4 0) (vec3 0 -1 0) :: verticalAxleHole 300 13 10) (makeBrick 1 1 24 "59900.dat"))
 
         "4286" ->
             Just (makeSlope 1 3 24 "4286.dat")
@@ -3837,8 +4033,12 @@ knownCatalogEntry name =
                 )
 
         "3680" ->
-            -- Turntable 2 x 2 base
-            Just (makePart "3680.dat" [] (grid2x2At 8) [ boxOf -20 0 -20 20 8 20 ])
+            -- Turntable 2 x 2 base: an r17.5 recess (y 0..4) with a centre hole for
+            -- the top's snap post; pivot point on the recess floor (0, 4, 0), facing up
+            Just
+                (withConnections [ hingeAt 60 (TurntableBase Plate2x2) (vec3 0 4 0) (vec3 0 -1 0) (vec3 1 0 0) ]
+                    (makePart "3680.dat" [] (grid2x2At 8) [ boxOf -20 0 -20 20 8 20 ])
+                )
 
         "4459" ->
             Just (makeTechnicPin 10 True "4459.dat")
@@ -3853,7 +4053,9 @@ knownCatalogEntry name =
 
         -- Clips (the held bar's centre, normal along the bar; clip rings stay outside the boxes)
         "4081b" ->
-            Just (withConnections [ clipAt 20 (vec3 0 2 -20) (vec3 1 0 0) ] (makeBrick 1 1 8 "4081b.dat"))
+            -- Plate 1 x 1 with light attachment, thick ring: the closed ring's r4 bore
+            -- (x −4..4 at (0, 2, −20)) holds a bar pushed through it along X
+            Just (withConnections [ barHoleAt 40 (vec3 0 2 -20) (vec3 1 0 0) ] (makeBrick 1 1 8 "4081b.dat"))
 
         "63868" ->
             Just (withConnections [ clipAt 20 (vec3 30 2 0) (vec3 0 0 1) ] (makeBrick 2 1 8 "63868.dat"))
@@ -3905,16 +4107,20 @@ knownCatalogEntry name =
             Just { plate | boundingBoxes = [ boxOf -20 -4 -19 20 8 10 ] }
 
         "92013" ->
-            -- Brick 2 x 2 with ball socket: the socket (type 3, towball) waits for a
-            -- sized ball type; its housing is the second box. Vertical axle hole
-            -- through the centre (Y 0..16).
+            -- Brick 2 x 2 with ball socket: the socket (type 3, a tow ball's) is
+            -- centred at (40, 10, 0) (its housing shell, s\92013s01, is r13 round
+            -- that point) and opens along +X; the housing is the second box.
+            -- Vertical axle hole through the centre (Y 0..16).
             let
                 b =
                     makeBrick 2 2 24 "92013.dat"
             in
             Just
                 { b
-                    | connections = b.connections ++ verticalAxleHole 300 8 16
+                    | connections =
+                        b.connections
+                            ++ verticalAxleHole 300 8 16
+                            ++ [ technicAt 50 (BallSocketFemale Towball) (vec3 40 10 0) (vec3 1 0 0) ]
                     , boundingBoxes = b.boundingBoxes ++ [ boxOf 20 0 -20 49.25 20 20 ]
                 }
 
@@ -3933,18 +4139,24 @@ knownCatalogEntry name =
             Just (makeBrick 4 1 8 "4315.dat")
 
         "44570" ->
-            -- Hinge plate 3 x 4 locking (fingers omitted). The tubes sit at z -20
-            -- (stud4 at x ±20, a partial tube at x 0), so only the z -30 and -10 rows
-            -- take a stud; the z +10 row grips nothing.
+            -- Hinge plate 3 x 4 locking. The tubes sit at z -20 (stud4 at x ±20, a
+            -- partial tube at x 0), so only the z -30 and -10 rows take a stud; the
+            -- z +10 row grips nothing. Two pairs of click fingers (clh4 at (±20, 2,
+            -- 26)) turn round pivots at (±20, 2, 30), axis X.
             let
                 positions =
                     List.concatMap (\x -> List.map (\z -> ( x, z )) [ 10, -10, -30 ]) (centeredPitch 4)
             in
             Just
-                (makePart "44570.dat"
-                    (List.map (\( x, z ) -> vec3 x 0 z) positions)
-                    (positions |> List.filter (\( _, z ) -> z < 0) |> List.map (\( x, z ) -> vec3 x 8 z))
-                    [ boxOf -40 -4 -40 40 8 20 ]
+                (withConnections
+                    [ hingeAt 60 (HingeFemale ClickHinge) (vec3 -20 2 30) (vec3 1 0 0) (vec3 0 0 -1)
+                    , hingeAt 61 (HingeFemale ClickHinge) (vec3 20 2 30) (vec3 1 0 0) (vec3 0 0 -1)
+                    ]
+                    (makePart "44570.dat"
+                        (List.map (\( x, z ) -> vec3 x 0 z) positions)
+                        (positions |> List.filter (\( _, z ) -> z < 0) |> List.map (\( x, z ) -> vec3 x 8 z))
+                        [ boxOf -40 -4 -40 40 8 20 ]
+                    )
                 )
 
         "32209" ->
@@ -4046,27 +4258,35 @@ knownCatalogEntry name =
                 }
 
         "6628" ->
-            -- Pin towball with friction (towball omitted)
+            -- Pin towball with friction: the tow ball (8-8sphe r8) centred at (-10, 0, 0)
             Just
                 { part = "6628.dat"
-                , connections = [ technicAt 1 (TechnicPinMale { length = 20, friction = True }) (vec3 10 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicPinMale { length = 20, friction = True }) (vec3 10 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallMale Towball) (vec3 -10 0 0) (vec3 -1 0 0)
+                    ]
                 , boundingBoxes = [ boxOf -18 -8 -8 20 8 8 ]
                 }
 
         "2736" ->
-            -- Axle towball (towball omitted)
+            -- Axle towball: the tow ball (8-8sphe r8) centred at (-12, 0, 0)
             Just
                 { part = "2736.dat"
-                , connections = [ technicAt 1 (TechnicAxleMale { length = 17.5 }) (vec3 8.75 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicAxleMale { length = 17.5 }) (vec3 8.75 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallMale Towball) (vec3 -12 0 0) (vec3 -1 0 0)
+                    ]
                 , boundingBoxes = [ boxOf -20 -8 -8 17.5 8 8 ]
                 }
 
         "53585" ->
-            -- Technic ball joint with axle hole along Y
+            -- Technic ball joint with axle hole along Y: the Constraction ball (r12.8)
+            -- is centred at the origin
             Just
                 { part = "53585.dat"
                 , connections =
-                    [ technicAt 1 (TechnicAxleFemale { length = 15 }) (vec3 0 0 0) (vec3 0 1 0)
+                    [ technicAt 50 (BallMale Constraction) (vec3 0 0 0) (vec3 0 1 0)
+                    , technicAt 1 (TechnicAxleFemale { length = 15 }) (vec3 0 0 0) (vec3 0 1 0)
                     , technicAt 2 (TechnicAxleFemale { length = 15 }) (vec3 0 7.5 0) (vec3 0 1 0)
                     , technicAt 3 (TechnicAxleFemale { length = 15 }) (vec3 0 -7.5 0) (vec3 0 -1 0)
                     ]
@@ -4074,49 +4294,70 @@ knownCatalogEntry name =
                 }
 
         "60176" ->
-            -- Constraction connector 3 x 2 with ball socket: axle hole along X and a
-            -- second one along Y at z 20 (socket omitted until the sized ball type, P4)
+            -- Constraction connector 3 x 2 with ball socket: axle hole along X, a
+            -- second one along Y at z 20, and the socket (s\60176s02, inner r12.75)
+            -- centred at (0, 0, -20), open toward -Z
             Just
                 { part = "60176.dat"
                 , connections =
                     [ technicAt 1 (TechnicAxleFemale { length = 40 }) (vec3 0 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallSocketFemale Constraction) (vec3 0 0 -20) (vec3 0 0 -1)
                     , technicAt 2 (TechnicAxleFemale { length = 20 }) (vec3 0 0 20) (vec3 0 1 0)
                     ]
                 , boundingBoxes = [ boxOf -20 -10 -29.2 20 10 30 ]
                 }
 
-        -- Hinge and turntable halves (rigid: the joint is not modelled; box = plate body only)
+        -- Hinge and turntable halves: the pivot point sits on the rotation axis (normal
+        -- = axis); box = plate body only
         "2429" ->
+            -- Hinge plate 1 x 4 swivel base: the swivel's knuckle at the origin turns
+            -- about Y on the top's pin (connect2 at y 4..8), the pivot point at y 4
             Just
-                (makePart "2429.dat"
-                    [ vec3 -30 0 10, vec3 -10 0 10 ]
-                    [ vec3 -30 8 10, vec3 -10 8 10 ]
-                    [ boxOf -40 -4 0 0 8 20 ]
+                (withConnections [ hingeAt 60 (HingeFemale SwivelHinge) (vec3 0 4 0) (vec3 0 1 0) (vec3 -1 0 0) ]
+                    (makePart "2429.dat"
+                        [ vec3 -30 0 10, vec3 -10 0 10 ]
+                        [ vec3 -30 8 10, vec3 -10 8 10 ]
+                        [ boxOf -40 -4 0 0 8 20 ]
+                    )
                 )
 
         "2430" ->
+            -- Hinge plate 1 x 4 swivel top: its swivel pin (connect2, y 4..8) at the
+            -- origin, the same pivot as 2429's (y 4), so mated halves share an origin
             Just
-                (makePart "2430.dat"
-                    [ vec3 10 0 10, vec3 30 0 10 ]
-                    [ vec3 10 8 10, vec3 30 8 10 ]
-                    [ boxOf 0 -4 0 40 8 20 ]
+                (withConnections [ hingeAt 60 (HingeMale SwivelHinge) (vec3 0 4 0) (vec3 0 1 0) (vec3 1 0 0) ]
+                    (makePart "2430.dat"
+                        [ vec3 10 0 10, vec3 30 0 10 ]
+                        [ vec3 10 8 10, vec3 30 8 10 ]
+                        [ boxOf 0 -4 0 40 8 20 ]
+                    )
                 )
 
         "4275b" ->
-            Just (makeBrick 2 1 8 "4275b.dat")
+            -- Hinge plate 1 x 2 with 3 fingers: knuckles (h2) round the pivot at
+            -- (30, 4, 0), axis Z; mated with 4276b turned 180°, origins 60 apart
+            Just (withConnections [ hingeAt 60 (HingeMale FingerHinge) (vec3 30 4 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "4275b.dat"))
 
         "4276b" ->
-            Just (makeBrick 2 1 8 "4276b.dat")
+            -- Hinge plate 1 x 2 with 2 fingers: knuckles (h1) round the pivot at
+            -- (30, 4, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeFemale FingerHinge) (vec3 30 4 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "4276b.dat"))
 
         "44301a" ->
-            Just (makeBrick 2 1 8 "44301a.dat")
+            -- Hinge plate 1 x 2 locking with 1 finger: clh6 at (20, 2, 0) clicks round
+            -- the pivot at (30, 2, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeMale ClickHinge) (vec3 30 2 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "44301a.dat"))
 
         "44302a" ->
-            Just (makeBrick 2 1 8 "44302a.dat")
+            -- Hinge plate 1 x 2 locking with 2 fingers: two clh4 at (26, 2, 0) round
+            -- the pivot at (30, 2, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeFemale ClickHinge) (vec3 30 2 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "44302a.dat"))
 
         "44568" ->
             -- Hinge plate 1 x 4 locking: the underside has one stud3 post at x 0, so
-            -- only the cells beside it (x ±10) take a stud
+            -- only the cells beside it (x ±10) take a stud. Two click fingers (clh6d /
+            -- clh6u at (±20, 2, −10)) turn round pivots at (±20, 2, −20), axis X;
+            -- mated with 44570 (unturned), origins 50 apart on Z.
             let
                 base =
                     makeBrick 4 1 8 "44568.dat"
@@ -4125,19 +4366,36 @@ knownCatalogEntry name =
                 { base
                     | connections =
                         List.filter (\c -> c.connType /= AntiStud || abs (Vec3.getX c.localPosition) < 11) base.connections
+                            ++ [ hingeAt 60 (HingeMale ClickHinge) (vec3 -20 2 -20) (vec3 1 0 0) (vec3 0 0 1)
+                               , hingeAt 61 (HingeMale ClickHinge) (vec3 20 2 -20) (vec3 1 0 0) (vec3 0 0 1)
+                               ]
                 }
 
         "3937" ->
-            -- Hinge 1 x 2 base (anti-studs inferred)
-            Just (makePart "3937.dat" [] [ vec3 -10 24 0, vec3 10 24 0 ] [ boxOf -20 2 -10 20 24 10 ])
+            -- Hinge 1 x 2 base (anti-studs inferred): knuckles (±16..20, 10, 0) turn
+            -- with the top's about X through (0, 10, 0); mated halves share an origin
+            Just
+                (withConnections [ hingeAt 60 (HingeFemale BrickHinge) (vec3 0 10 0) (vec3 1 0 0) (vec3 0 1 0) ]
+                    (makePart "3937.dat" [] [ vec3 -10 24 0, vec3 10 24 0 ] [ boxOf -20 2 -10 20 24 10 ])
+                )
 
         "3938" ->
-            -- Hinge 1 x 2 top
-            Just (makePart "3938.dat" [ vec3 -10 0 0, vec3 10 0 0 ] [] [ boxOf -20 -4 -10 20 16 10 ])
+            -- Hinge 1 x 2 top: pivot about X through (0, 10, 0), like 3937's
+            Just
+                (withConnections [ hingeAt 60 (HingeMale BrickHinge) (vec3 0 10 0) (vec3 1 0 0) (vec3 0 -1 0) ]
+                    (makePart "3938.dat" [ vec3 -10 0 0, vec3 10 0 0 ] [] [ boxOf -20 -4 -10 20 16 10 ])
+                )
 
         "3679" ->
-            -- Turntable 2 x 2 top
-            Just (makePart "3679.dat" grid2x2Studs [] [ boxOf -17.5 -4 -17.5 17.5 8 17.5 ])
+            -- Turntable 2 x 2 top: disc r17.5 at y 0..4 and a snap post (r4, y 4..8)
+            -- underneath. On 3680 the disc fills the base's r17.5 recess (y 0..4) and
+            -- the post its centre hole, so the mated top is flush with the base's top
+            -- face and both origins coincide: the pivot point is the disc's underside
+            -- / the recess floor, (0, 4, 0), facing down.
+            Just
+                (withConnections [ hingeAt 60 (TurntableTop Plate2x2) (vec3 0 4 0) (vec3 0 1 0) (vec3 1 0 0) ]
+                    (makePart "3679.dat" grid2x2Studs [] [ boxOf -17.5 -4 -17.5 17.5 8 17.5 ])
+                )
 
         -- Decor: no connection points, measured box
         "3742" ->
@@ -4163,10 +4421,10 @@ knownCatalogEntry name =
             Just (chain5Links "92338-f2.dat" 15.7)
 
         "30104k01" ->
-            -- Minifig chain end: hollow stud (holds a bar along Y, like a clip) over a
-            -- stud tube, and a ring toward +Z (x ±5.5, y 0..3, to z 20) for a link
+            -- Minifig chain end: hollow stud (its bore holds a bar along Y) over a stud
+            -- tube, and a ring toward +Z (x ±5.5, y 0..3, to z 20) for a link
             Just
-                (withConnections [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0) ]
+                (withConnections [ barHoleAt 40 (vec3 0 -2 0) (vec3 0 -1 0) ]
                     (makePart "30104k01.dat" [ vec3 0 0 0 ] [ vec3 0 8 0 ] [ boxOf -8 -4 -8 8 8 8, boxOf -5.5 0 8 5.5 3 20 ])
                 )
 
@@ -4189,9 +4447,9 @@ knownCatalogEntry name =
 
         "64644" ->
             -- Minifig telescope: hollow stud on top (its r4 bore, y 2..18, holds a bar
-            -- along Y, like a clip), an r6 socket open at y 40 (a stud fits), body r8
+            -- along Y), an r6 socket open at y 40 (a stud fits), body r8
             Just
-                (withConnections [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0) ]
+                (withConnections [ barHoleAt 40 (vec3 0 2 0) (vec3 0 -1 0) ]
                     (makePart "64644.dat" [ vec3 0 0 0 ] [ vec3 0 40 0 ] [ boxOf -8 -4 -8 8 40 8 ])
                 )
 
@@ -4336,17 +4594,43 @@ barAt id position barAxis =
     technicAt id (BarFemale { diameter = 4.0 }) position barAxis
 
 
+{-| A bar hole (`BarHole`, 4 LDU bar): the 3.2 mm bore of a hollow stud or a
+closed ring, which a bar is pushed into. Like `clipAt`, the point is where a bar
+point of the held bar sits, with the normal along the bore (sign-free). For a
+blind bore that is 4 LDU above its floor, so a bar's end point (4 LDU from its
+end, see `makeBar`) seats the bar on the floor; a stud-only bore (4 deep) puts
+it at the stud's top. Through bores use their middle.
+-}
+barHoleAt : Int -> Vec3 -> Vec3 -> ConnectionPoint
+barHoleAt id position boreAxis =
+    technicAt id (BarHole { diameter = 4.0 }) position boreAxis
+
+
+{-| One half of a hinge, turntable or ball joint: the point on the rotation axis
+(the pivot), `axis` along it (sign-free for hinges; a turntable's faces the
+mating half) and `towardBody` the 0° reference across it.
+-}
+hingeAt : Int -> ConnectionType -> Vec3 -> Vec3 -> Vec3 -> ConnectionPoint
+hingeAt id connType position axis towardBody =
+    { id = id
+    , connType = connType
+    , localPosition = position
+    , normal = axis
+    , tangent = towardBody
+    }
+
+
 {-| Chain 5 Links (92338): an end piece (30104k01) at each end, 100 LDU apart
 along Z. Each has a hollow stud on top (`stud2a` at y 0) and a stud tube under
-it (`stud4a`, open at y 8); the hollow stud's 3.2 mm bore holds a bar along Y,
-like a clip. Boxes: the lowest middle links first (they sag to `bottom`), then
+it (`stud4a`, open at y 8); the hollow stud's 3.2 mm bore (y −4..0, then the
+tube's) holds a bar along Y right through (`BarHole` in the stud's middle). Boxes: the lowest middle links first (they sag to `bottom`), then
 the two end pieces (y -4..8).
 -}
 chain5Links : String -> Float -> PartConnectivity
 chain5Links partName bottom =
     withConnections
-        [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0)
-        , clipAt 21 (vec3 0 2 100) (vec3 0 1 0)
+        [ barHoleAt 40 (vec3 0 -2 0) (vec3 0 -1 0)
+        , barHoleAt 41 (vec3 0 -2 100) (vec3 0 -1 0)
         ]
         (makePart partName
             [ vec3 0 0 0, vec3 0 0 100 ]

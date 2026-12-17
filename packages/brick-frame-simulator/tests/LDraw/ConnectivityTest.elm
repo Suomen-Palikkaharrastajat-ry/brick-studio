@@ -7,12 +7,15 @@ and 3D SAT collision detection.
 import Expect
 import LDraw.Connectivity as Connectivity
     exposing
-        ( BoundingBox3D
+        ( BallSize(..)
+        , BoundingBox3D
         , ConnectionPoint
         , ConnectionType(..)
+        , HingeStyle(..)
         , OBB
         , SnapCandidate
         , SnapPriority(..)
+        , TurntableSize(..)
         , alignedContactCount
         , checkCollisions
         , effectiveEnvelope
@@ -96,7 +99,37 @@ compatibilityTests =
                     )
         , test "Ball joint meshes with socket" <|
             \_ ->
-                Expect.equal True (isCompatible BallMale BallSocketFemale)
+                Expect.equal True (isCompatible (BallMale Joint8) (BallSocketFemale Joint8))
+        , test "Ball joints mate only with a socket of their size" <|
+            \_ ->
+                Expect.equal [ False, False, True ]
+                    [ isCompatible (BallMale Towball) (BallSocketFemale Joint8)
+                    , isCompatible (BallMale Constraction) (BallSocketFemale Towball)
+                    , isCompatible (BallSocketFemale Towball) (BallMale Towball)
+                    ]
+        , test "Hinge halves mate only with the other half of their style" <|
+            \_ ->
+                Expect.equal [ True, False, False, True ]
+                    [ isCompatible (HingeMale ClickHinge) (HingeFemale ClickHinge)
+                    , isCompatible (HingeMale ClickHinge) (HingeFemale FingerHinge)
+                    , isCompatible (HingeMale SwivelHinge) (HingeMale SwivelHinge)
+                    , isCompatible (HingeFemale BrickHinge) (HingeMale BrickHinge)
+                    ]
+        , test "Turntable tops mate only with a base of their size" <|
+            \_ ->
+                Expect.equal [ True, False, False ]
+                    [ isCompatible (TurntableTop Plate2x2) (TurntableBase Plate2x2)
+                    , isCompatible (TurntableTop Technic28) (TurntableBase Plate2x2)
+                    , isCompatible (TurntableTop Technic60) (TurntableTop Technic60)
+                    ]
+        , test "A bar fits a bar hole (hollow stud), a clip does not" <|
+            \_ ->
+                Expect.equal [ True, True, False, False ]
+                    [ isCompatible (BarFemale { diameter = 4.0 }) (BarHole { diameter = 4.0 })
+                    , isCompatible (BarHole { diameter = 4.0 }) (BarFemale { diameter = 4.0 })
+                    , isCompatible (ClipMale { width = 4.0 }) (BarHole { diameter = 4.0 })
+                    , isCompatible Stud (BarHole { diameter = 4.0 })
+                    ]
         , test "Stud does not mesh with axle hole" <|
             \_ ->
                 Expect.equal False
@@ -3998,6 +4031,27 @@ connKind connType =
         BarFemale _ ->
             "bar"
 
+        BarHole _ ->
+            "barHole"
+
+        HingeMale _ ->
+            "hinge"
+
+        HingeFemale _ ->
+            "hinge"
+
+        TurntableTop _ ->
+            "turntable"
+
+        TurntableBase _ ->
+            "turntable"
+
+        BallMale _ ->
+            "ball"
+
+        BallSocketFemale _ ->
+            "socket"
+
         _ ->
             "other"
 
@@ -4039,15 +4093,15 @@ expectedLayouts =
     , ( "93273.dat", { studs = [], antiStuds = [ ( 0, -8, -10 ), ( 0, -8, 10 ), ( 0, 0, -30 ), ( 0, 0, 30 ) ], others = [], boxes = [ ( ( -10, -16, -40 ), ( 10, 0, -20 ) ), ( ( -10, -16, -20 ), ( 10, -8, 20 ) ), ( ( -10, -16, 20 ), ( 10, 0, 40 ) ) ] } )
     , ( "50950.dat", { studs = [], antiStuds = [ ( 0, 16, 20 ), ( 0, 24, -20 ), ( 0, 24, 0 ) ], others = [], boxes = [ ( ( -10, 0, -30 ), ( 10, 24, 10 ) ), ( ( -10, 0, 10 ), ( 10, 16, 30 ) ) ] } )
     , ( "61678.dat", { studs = [], antiStuds = [ ( 0, 8, 30 ), ( 0, 16, 10 ), ( 0, 24, -30 ), ( 0, 24, -10 ) ], others = [], boxes = [ ( ( -10, 0, -40 ), ( 10, 24, 0 ) ), ( ( -10, 0, 0 ), ( 10, 16, 20 ) ), ( ( -10, 0, 20 ), ( 10, 8, 40 ) ) ] } )
-    , ( "13547.dat", { studs = [ ( 0, 0, -60 ), ( 0, 0, -40 ), ( 0, 8, -20 ), ( 0, 8, 0 ) ], antiStuds = [ ( 0, 16, 0 ) ], others = [], boxes = [ ( ( -10, 4, -30 ), ( 10, 24, -10 ) ), ( ( -10, -4, -70 ), ( 10, 22, -30 ) ), ( ( -10, 4, -10 ), ( 10, 16, 10 ) ) ] } )
+    , ( "13547.dat", { studs = [ ( 0, 0, -60 ), ( 0, 0, -40 ), ( 0, 8, -20 ), ( 0, 8, 0 ) ], antiStuds = [ ( 0, 16, 0 ) ], others = [ ( "barHole", ( 0, -4, -60 ), ( 0, -1, 0 ) ), ( "barHole", ( 0, 9, -40 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, 4, -30 ), ( 10, 24, -10 ) ), ( ( -10, -4, -70 ), ( 10, 22, -30 ) ), ( ( -10, 4, -10 ), ( 10, 16, 10 ) ) ] } )
     , ( "41769a.dat", { studs = [ ( 10, 0, -30 ), ( 10, 0, -10 ), ( 10, 0, 10 ), ( 10, 0, 30 ) ], antiStuds = [ ( 10, 8, -30 ), ( 10, 8, -10 ), ( 10, 8, 10 ), ( 10, 8, 30 ) ], others = [], boxes = [ ( ( -20, -4, -40 ), ( 20, 8, 40 ) ) ] } )
     , ( "41770a.dat", { studs = [ ( -10, 0, -30 ), ( -10, 0, -10 ), ( -10, 0, 10 ), ( -10, 0, 30 ) ], antiStuds = [ ( -10, 8, -30 ), ( -10, 8, -10 ), ( -10, 8, 10 ), ( -10, 8, 30 ) ], others = [], boxes = [ ( ( -20, -4, -40 ), ( 20, 8, 40 ) ) ] } )
     , ( "3794a.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
     , ( "3794b.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
     , ( "3665b.dat", { studs = [ ( 0, 0, -20 ), ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, 0 ) ], others = [], boxes = [ ( ( -10, -4, -30 ), ( 10, 24, 10 ) ) ] } )
     , ( "3660b.dat", { studs = [ ( -10, 0, -20 ), ( -10, 0, 0 ), ( 10, 0, -20 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, -4, -30 ), ( 20, 24, 10 ) ) ] } )
-    , ( "3747b.dat", { studs = [ ( -10, 0, -40 ), ( -10, 0, -20 ), ( -10, 0, 0 ), ( 10, 0, -40 ), ( 10, 0, -20 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, -4, -50 ), ( 20, 24, 10 ) ) ] } )
-    , ( "24201.dat", { studs = [ ( 0, 0, 0 ), ( 0, 8, 20 ) ], antiStuds = [], others = [], boxes = [ ( ( -10, -4, -10 ), ( 10, 16, 30 ) ) ] } )
+    , ( "3747b.dat", { studs = [ ( -10, 0, -40 ), ( -10, 0, -20 ), ( -10, 0, 0 ), ( 10, 0, -40 ), ( 10, 0, -20 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [ ( "barHole", ( -10, 10, -20 ), ( 0, -1, 0 ) ), ( "barHole", ( 10, 10, -20 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -20, -4, -50 ), ( 20, 24, 10 ) ) ] } )
+    , ( "24201.dat", { studs = [ ( 0, 0, 0 ), ( 0, 8, 20 ) ], antiStuds = [], others = [ ( "barHole", ( 0, -4, 0 ), ( 0, -1, 0 ) ), ( "barHole", ( 0, 4, 20 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 16, 30 ) ) ] } )
     , ( "98283.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 24, 10 ) ) ] } )
     , ( "2877.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 24, 10 ) ) ] } )
     , ( "30136.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 24, 10 ) ) ] } )
@@ -4056,17 +4110,17 @@ expectedLayouts =
     , ( "87552.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 48, 0 ), ( 10, 48, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 48, 10 ) ) ] } )
     , ( "4865b.dat", { studs = [], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, 0, -10 ), ( 20, 24, 10 ) ) ] } )
     , ( "3633.dat", { studs = [], antiStuds = [ ( -30, 24, 0 ), ( -10, 24, 0 ), ( 10, 24, 0 ), ( 30, 24, 0 ) ], others = [], boxes = [ ( ( -40, 0, -10 ), ( 40, 24, 10 ) ) ] } )
-    , ( "4589.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, 0 ) ], others = [ ( "axleHole", ( 0, 12, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 15, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 18, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 24, 10 ) ) ] } )
+    , ( "4589.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, 0 ) ], others = [ ( "axleHole", ( 0, 12, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 15, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 18, 0 ), ( 0, 1, 0 ) ), ( "barHole", ( 0, 8, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 24, 10 ) ) ] } )
     , ( "3942c.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( -10, 48, -10 ), ( -10, 48, 10 ), ( 10, 48, -10 ), ( 10, 48, 10 ) ], others = [], boxes = [ ( ( -20, -4, -20 ), ( 20, 48, 20 ) ) ] } )
     , ( "4740.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 0, 8, 0 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -20, -4, -20 ), ( 20, 8, 20 ) ) ] } )
-    , ( "43888.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 144, 0 ) ], others = [], boxes = [ ( ( -10, -4, -10 ), ( 10, 144, 10 ) ) ] } )
+    , ( "43888.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 144, 0 ) ], others = [ ( "barHole", ( 0, -4, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 144, 10 ) ) ] } )
     , ( "87994.dat", { studs = [], antiStuds = [], others = [ ( "bar", ( 0, 4, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 10, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 30, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 50, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 56, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -4, 0, -4 ), ( 4, 60, 4 ) ) ] } )
     , ( "30374.dat", { studs = [], antiStuds = [], others = [ ( "bar", ( 0, 4, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 10, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 30, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 50, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 70, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 76, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -4, 0, -4 ), ( 4, 80, 4 ) ) ] } )
     , ( "3957a.dat", { studs = [], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "bar", ( 0, -80, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, -60, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, -48, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, -40, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, -20, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, -8, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -8, -88, -8 ), ( 8, 8, 8 ) ) ] } )
     , ( "61252.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "clip", ( 0, 2, -20 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
     , ( "33291.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ), ( ( -12, 0, -12 ), ( 12, 3, 12 ) ) ] } )
     , ( "24866.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
-    , ( "4081b.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "clip", ( 0, 2, -20 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
+    , ( "4081b.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "barHole", ( 0, 2, -20 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
     , ( "4085.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "clip", ( 0, 4, -20 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
     , ( "4085c.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "clip", ( 0, 4, -20 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ) ] } )
     , ( "15070.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [], boxes = [ ( ( -10, -4, -10 ), ( 10, 8, 10 ) ), ( ( -10, 0, -18 ), ( 10, 24, -10 ) ) ] } )
@@ -4093,7 +4147,7 @@ expectedLayouts =
     , ( "3001b.dat", { studs = [ ( -30, 0, -10 ), ( -30, 0, 10 ), ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ), ( 30, 0, -10 ), ( 30, 0, 10 ) ], antiStuds = [ ( -30, 24, -10 ), ( -30, 24, 10 ), ( -10, 24, -10 ), ( -10, 24, 10 ), ( 10, 24, -10 ), ( 10, 24, 10 ), ( 30, 24, -10 ), ( 30, 24, 10 ) ], others = [], boxes = [ ( ( -40, -4, -20 ), ( 40, 24, 20 ) ) ] } )
     , ( "3245c.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 48, 0 ), ( 10, 48, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 48, 10 ) ) ] } )
     , ( "60593.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 72, 0 ), ( 10, 72, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 72, 10 ) ) ] } )
-    , ( "59900.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, 0 ) ], others = [ ( "axleHole", ( 0, 8, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 13, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 18, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 24, 10 ) ) ] } )
+    , ( "59900.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, 0 ) ], others = [ ( "axleHole", ( 0, 8, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 13, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 18, 0 ), ( 0, 1, 0 ) ), ( "barHole", ( 0, 4, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -10, -4, -10 ), ( 10, 24, 10 ) ) ] } )
     , ( "4286.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 24, -40 ), ( 0, 24, -20 ), ( 0, 24, 0 ) ], others = [], boxes = [ ( ( -10, -4, -50 ), ( 10, 24, 10 ) ) ] } )
     , ( "4460b.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 72, -20 ), ( 0, 72, 0 ) ], others = [], boxes = [ ( ( -10, -4, -30 ), ( 10, 72, 10 ) ) ] } )
     , ( "3678b.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 48, -20 ), ( -10, 48, 0 ), ( 10, 48, -20 ), ( 10, 48, 0 ) ], others = [], boxes = [ ( ( -20, -4, -30 ), ( 20, 48, 10 ) ) ] } )
@@ -4108,30 +4162,30 @@ expectedLayouts =
     , ( "35442.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -33.4, -4, -37.5 ), ( 33.4, 8, 37.5 ) ) ] } )
     , ( "51739.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -38.5, -4, -20 ), ( 38.5, 8, 20 ) ) ] } )
     , ( "61485.dat", { studs = [], antiStuds = [ ( -30, 8, -30 ), ( -30, 8, -10 ), ( -30, 8, 10 ), ( -30, 8, 30 ), ( -10, 8, -30 ), ( -10, 8, -10 ), ( -10, 8, 10 ), ( -10, 8, 30 ), ( 10, 8, -30 ), ( 10, 8, -10 ), ( 10, 8, 10 ), ( 10, 8, 30 ), ( 30, 8, -30 ), ( 30, 8, -10 ), ( 30, 8, 10 ), ( 30, 8, 30 ) ], others = [], boxes = [ ( ( -40, -4, -40 ), ( 40, 8, 40 ) ) ] } )
-    , ( "3680.dat", { studs = [], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -20, 0, -20 ), ( 20, 8, 20 ) ) ] } )
+    , ( "3680.dat", { studs = [], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [ ( "turntable", ( 0, 4, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -20, 0, -20 ), ( 20, 8, 20 ) ) ] } )
     , ( "2335.dat", { studs = [], antiStuds = [], others = [ ( "clip", ( 0, 4, 0 ), ( 0, 1, 0 ) ), ( "clip", ( 0, 36, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -2, 0, 10 ), ( 2, 40, 50 ) ) ] } )
     , ( "30258.dat", { studs = [], antiStuds = [], others = [ ( "clip", ( 0, 0, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -20, -20, -9 ), ( 20, 20, -6 ) ) ] } )
     , ( "6005.dat", { studs = [ ( 0, 8, 0 ) ], antiStuds = [ ( 0, 16, 0 ), ( 0, 48, -40 ) ], others = [], boxes = [ ( ( -10, 0, -50 ), ( 10, 48, -10 ) ), ( ( -10, 4, -10 ), ( 10, 16, 10 ) ) ] } )
     , ( "2654a.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -20 ), ( 20, 8, 20 ) ) ] } )
     , ( "32028.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -19 ), ( 20, 8, 10 ) ) ] } )
-    , ( "92013.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( -10, 24, -10 ), ( -10, 24, 10 ), ( 10, 24, -10 ), ( 10, 24, 10 ) ], others = [ ( "axleHole", ( 0, 0, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 8, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 16, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -20, -4, -20 ), ( 20, 24, 20 ) ), ( ( 20, 0, -20 ), ( 49.25, 20, 20 ) ) ] } )
+    , ( "92013.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( -10, 24, -10 ), ( -10, 24, 10 ), ( 10, 24, -10 ), ( 10, 24, 10 ) ], others = [ ( "axleHole", ( 0, 0, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 8, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 16, 0 ), ( 0, 1, 0 ) ), ( "socket", ( 40, 10, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -20, -4, -20 ), ( 20, 24, 20 ) ), ( ( 20, 0, -20 ), ( 49.25, 20, 20 ) ) ] } )
     , ( "4022.dat", { studs = [], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -61, 0, -53 ), ( 61, 8, 20 ) ), ( ( -65, 8, -54 ), ( 65, 40, -20 ) ) ] } )
     , ( "4315.dat", { studs = [ ( -30, 0, 0 ), ( -10, 0, 0 ), ( 10, 0, 0 ), ( 30, 0, 0 ) ], antiStuds = [ ( -30, 8, 0 ), ( -10, 8, 0 ), ( 10, 8, 0 ), ( 30, 8, 0 ) ], others = [], boxes = [ ( ( -40, -4, -10 ), ( 40, 8, 10 ) ) ] } )
-    , ( "44570.dat", { studs = [ ( -30, 0, -30 ), ( -30, 0, -10 ), ( -30, 0, 10 ), ( -10, 0, -30 ), ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -30 ), ( 10, 0, -10 ), ( 10, 0, 10 ), ( 30, 0, -30 ), ( 30, 0, -10 ), ( 30, 0, 10 ) ], antiStuds = [ ( -30, 8, -30 ), ( -30, 8, -10 ), ( -10, 8, -30 ), ( -10, 8, -10 ), ( 10, 8, -30 ), ( 10, 8, -10 ), ( 30, 8, -30 ), ( 30, 8, -10 ) ], others = [], boxes = [ ( ( -40, -4, -40 ), ( 40, 8, 20 ) ) ] } )
-    , ( "2429.dat", { studs = [ ( -30, 0, 10 ), ( -10, 0, 10 ) ], antiStuds = [ ( -30, 8, 10 ), ( -10, 8, 10 ) ], others = [], boxes = [ ( ( -40, -4, 0 ), ( 0, 8, 20 ) ) ] } )
-    , ( "2430.dat", { studs = [ ( 10, 0, 10 ), ( 30, 0, 10 ) ], antiStuds = [ ( 10, 8, 10 ), ( 30, 8, 10 ) ], others = [], boxes = [ ( ( 0, -4, 0 ), ( 40, 8, 20 ) ) ] } )
-    , ( "4275b.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
-    , ( "4276b.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
-    , ( "44301a.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
-    , ( "44302a.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
-    , ( "44568.dat", { studs = [ ( -30, 0, 0 ), ( -10, 0, 0 ), ( 10, 0, 0 ), ( 30, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -40, -4, -10 ), ( 40, 8, 10 ) ) ] } )
-    , ( "3937.dat", { studs = [], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [], boxes = [ ( ( -20, 2, -10 ), ( 20, 24, 10 ) ) ] } )
-    , ( "3938.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 16, 10 ) ) ] } )
-    , ( "3679.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [], others = [], boxes = [ ( ( -17.5, -4, -17.5 ), ( 17.5, 8, 17.5 ) ) ] } )
+    , ( "44570.dat", { studs = [ ( -30, 0, -30 ), ( -30, 0, -10 ), ( -30, 0, 10 ), ( -10, 0, -30 ), ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -30 ), ( 10, 0, -10 ), ( 10, 0, 10 ), ( 30, 0, -30 ), ( 30, 0, -10 ), ( 30, 0, 10 ) ], antiStuds = [ ( -30, 8, -30 ), ( -30, 8, -10 ), ( -10, 8, -30 ), ( -10, 8, -10 ), ( 10, 8, -30 ), ( 10, 8, -10 ), ( 30, 8, -30 ), ( 30, 8, -10 ) ], others = [ ( "hinge", ( -20, 2, 30 ), ( 1, 0, 0 ) ), ( "hinge", ( 20, 2, 30 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -40, -4, -40 ), ( 40, 8, 20 ) ) ] } )
+    , ( "2429.dat", { studs = [ ( -30, 0, 10 ), ( -10, 0, 10 ) ], antiStuds = [ ( -30, 8, 10 ), ( -10, 8, 10 ) ], others = [ ( "hinge", ( 0, 4, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -40, -4, 0 ), ( 0, 8, 20 ) ) ] } )
+    , ( "2430.dat", { studs = [ ( 10, 0, 10 ), ( 30, 0, 10 ) ], antiStuds = [ ( 10, 8, 10 ), ( 30, 8, 10 ) ], others = [ ( "hinge", ( 0, 4, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( 0, -4, 0 ), ( 40, 8, 20 ) ) ] } )
+    , ( "4275b.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [ ( "hinge", ( 30, 4, 0 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
+    , ( "4276b.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [ ( "hinge", ( 30, 4, 0 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
+    , ( "44301a.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [ ( "hinge", ( 30, 2, 0 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
+    , ( "44302a.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [ ( "hinge", ( 30, 2, 0 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
+    , ( "44568.dat", { studs = [ ( -30, 0, 0 ), ( -10, 0, 0 ), ( 10, 0, 0 ), ( 30, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [ ( "hinge", ( -20, 2, -20 ), ( 1, 0, 0 ) ), ( "hinge", ( 20, 2, -20 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -40, -4, -10 ), ( 40, 8, 10 ) ) ] } )
+    , ( "3937.dat", { studs = [], antiStuds = [ ( -10, 24, 0 ), ( 10, 24, 0 ) ], others = [ ( "hinge", ( 0, 10, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -20, 2, -10 ), ( 20, 24, 10 ) ) ] } )
+    , ( "3938.dat", { studs = [ ( -10, 0, 0 ), ( 10, 0, 0 ) ], antiStuds = [], others = [ ( "hinge", ( 0, 10, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -20, -4, -10 ), ( 20, 16, 10 ) ) ] } )
+    , ( "3679.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [], others = [ ( "turntable", ( 0, 4, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -17.5, -4, -17.5 ), ( 17.5, 8, 17.5 ) ) ] } )
     , ( "3742.dat", { studs = [], antiStuds = [], others = [], boxes = [ ( ( -11, -4, -11.5 ), ( 11, 2, 11.9 ) ) ] } )
     , ( "3711.dat", { studs = [], antiStuds = [], others = [ ( "bar", ( 0, 0, 16 ), ( 1, 0, 0 ) ), ( "clip", ( 0, 0, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -9.7, -5, -5 ), ( 9.8, 5, 21 ) ) ] } )
-    , ( "92338-f1.dat", { studs = [ ( 0, 0, 0 ), ( 0, 0, 100 ) ], antiStuds = [ ( 0, 8, 0 ), ( 0, 8, 100 ) ], others = [ ( "clip", ( 0, 2, 0 ), ( 0, 1, 0 ) ), ( "clip", ( 0, 2, 100 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 8, 108 ) ) ] } )
-    , ( "92338-f2.dat", { studs = [ ( 0, 0, 0 ), ( 0, 0, 100 ) ], antiStuds = [ ( 0, 8, 0 ), ( 0, 8, 100 ) ], others = [ ( "clip", ( 0, 2, 0 ), ( 0, 1, 0 ) ), ( "clip", ( 0, 2, 100 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -5.5, -4, 8 ), ( 5.5, 15.7, 92 ) ), ( ( -8, -4, -8 ), ( 8, 8, 8 ) ), ( ( -8, -4, 92 ), ( 8, 8, 108 ) ) ] } )
+    , ( "92338-f1.dat", { studs = [ ( 0, 0, 0 ), ( 0, 0, 100 ) ], antiStuds = [ ( 0, 8, 0 ), ( 0, 8, 100 ) ], others = [ ( "barHole", ( 0, -2, 0 ), ( 0, -1, 0 ) ), ( "barHole", ( 0, -2, 100 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 8, 108 ) ) ] } )
+    , ( "92338-f2.dat", { studs = [ ( 0, 0, 0 ), ( 0, 0, 100 ) ], antiStuds = [ ( 0, 8, 0 ), ( 0, 8, 100 ) ], others = [ ( "barHole", ( 0, -2, 0 ), ( 0, -1, 0 ) ), ( "barHole", ( 0, -2, 100 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -5.5, -4, 8 ), ( 5.5, 15.7, 92 ) ), ( ( -8, -4, -8 ), ( 8, 8, 8 ) ), ( ( -8, -4, 92 ), ( 8, 8, 108 ) ) ] } )
     , ( "4000.dat", { studs = [], antiStuds = [], others = [], boxes = [ ( ( -266, -21, -35 ), ( 46, 34, 35 ) ) ] } )
     , ( "4593.dat", { studs = [], antiStuds = [], others = [], boxes = [ ( ( -4, -38, -4 ), ( 4, 4, 4 ) ) ] } )
     , ( "60601.dat", { studs = [], antiStuds = [], others = [], boxes = [] } )
@@ -4149,18 +4203,18 @@ expectedLayouts =
     , ( "32527.dat", { studs = [], antiStuds = [], others = [ ( "pinHole", ( 0, -50, -20 ), ( 0, 0, 1 ) ), ( "pinHole", ( 0, -30, -20 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -36.5, -59, -20 ), ( 9, -4, 79.7 ) ) ] } )
     , ( "32528.dat", { studs = [], antiStuds = [], others = [ ( "pinHole", ( 0, -50, -20 ), ( 0, 0, 1 ) ), ( "pinHole", ( 0, -30, -20 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -9, -59, -20 ), ( 36.5, -4, 79.7 ) ) ] } )
     , ( "4185a.dat", { studs = [], antiStuds = [], others = [ ( "axleHole", ( 0, 0, -5 ), ( 0, 0, -1 ) ), ( "axleHole", ( 0, 0, 0 ), ( 0, 0, 1 ) ), ( "axleHole", ( 0, 0, 5 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -30, -30, -5 ), ( 30, 30, 5 ) ) ] } )
-    , ( "6628.dat", { studs = [], antiStuds = [], others = [ ( "pin", ( 10, 0, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -18, -8, -8 ), ( 20, 8, 8 ) ) ] } )
-    , ( "2736.dat", { studs = [], antiStuds = [], others = [ ( "axle", ( 8.75, 0, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -20, -8, -8 ), ( 17.5, 8, 8 ) ) ] } )
-    , ( "53585.dat", { studs = [], antiStuds = [], others = [ ( "axleHole", ( 0, -7.5, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 0, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 7.5, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -12.8, -9.6, -12.8 ), ( 12.8, 9.6, 12.8 ) ) ] } )
-    , ( "60176.dat", { studs = [], antiStuds = [], others = [ ( "axleHole", ( 0, 0, 0 ), ( 1, 0, 0 ) ), ( "axleHole", ( 0, 0, 20 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -20, -10, -29.2 ), ( 20, 10, 30 ) ) ] } )
+    , ( "6628.dat", { studs = [], antiStuds = [], others = [ ( "ball", ( -10, 0, 0 ), ( -1, 0, 0 ) ), ( "pin", ( 10, 0, 0 ), ( 1, 0, 0 ) ) ], boxes = [ ( ( -18, -8, -8 ), ( 20, 8, 8 ) ) ] } )
+    , ( "2736.dat", { studs = [], antiStuds = [], others = [ ( "axle", ( 8.75, 0, 0 ), ( 1, 0, 0 ) ), ( "ball", ( -12, 0, 0 ), ( -1, 0, 0 ) ) ], boxes = [ ( ( -20, -8, -8 ), ( 17.5, 8, 8 ) ) ] } )
+    , ( "53585.dat", { studs = [], antiStuds = [], others = [ ( "axleHole", ( 0, -7.5, 0 ), ( 0, -1, 0 ) ), ( "axleHole", ( 0, 0, 0 ), ( 0, 1, 0 ) ), ( "axleHole", ( 0, 7.5, 0 ), ( 0, 1, 0 ) ), ( "ball", ( 0, 0, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -12.8, -9.6, -12.8 ), ( 12.8, 9.6, 12.8 ) ) ] } )
+    , ( "60176.dat", { studs = [], antiStuds = [], others = [ ( "axleHole", ( 0, 0, 0 ), ( 1, 0, 0 ) ), ( "axleHole", ( 0, 0, 20 ), ( 0, 1, 0 ) ), ( "socket", ( 0, 0, -20 ), ( 0, 0, -1 ) ) ], boxes = [ ( ( -20, -10, -29.2 ), ( 20, 10, 30 ) ) ] } )
     , ( "3794.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -4, -10 ), ( 20, 8, 10 ) ) ] } )
     , ( "3829c01.dat", { studs = [], antiStuds = [ ( -10, 8, 0 ), ( 10, 8, 0 ) ], others = [], boxes = [ ( ( -20, -38, -10 ), ( 20, 8, 10 ) ) ] } )
     , ( "1846.dat", { studs = [ ( -30, 24, 0 ), ( -10, 0, 0 ), ( 10, 0, 0 ), ( 30, 24, 0 ) ], antiStuds = [ ( -10, 32, 0 ), ( 10, 32, 0 ) ], others = [], boxes = [ ( ( -40, 20, -10 ), ( -20, 40, 10 ) ), ( ( 20, 20, -10 ), ( 40, 40, 10 ) ), ( ( -20, -4, -10 ), ( 20, 32, 10 ) ), ( ( -40, 0, -50 ), ( 40, 8, -10 ) ), ( ( -40, 8, -50 ), ( -32, 40, -10 ) ), ( ( 32, 8, -50 ), ( 40, 40, -10 ) ) ] } )
     , ( "50745.dat", { studs = [ ( -10, 0, -10 ), ( -10, 0, 10 ), ( 10, 0, -10 ), ( 10, 0, 10 ) ], antiStuds = [ ( -10, 24, 10 ), ( 10, 24, 10 ) ], others = [], boxes = [ ( ( -40, 1, -28 ), ( -28, 40, -20 ) ), ( ( 28, 1, -28 ), ( 40, 40, -20 ) ), ( ( -20, -4, -20 ), ( 20, 24, 20 ) ), ( ( -40, -8, -28 ), ( 40, 1, -20 ) ) ] } )
-    , ( "30104k01.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "clip", ( 0, 2, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 8, 8 ) ), ( ( -5.5, 0, 8 ), ( 5.5, 3, 20 ) ) ] } )
+    , ( "30104k01.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 8, 0 ) ], others = [ ( "barHole", ( 0, -2, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 8, 8 ) ), ( ( -5.5, 0, 8 ), ( 5.5, 3, 20 ) ) ] } )
     , ( "30104k02.dat", { studs = [], antiStuds = [], others = [], boxes = [ ( ( -5.5, -14.5, -1.5 ), ( 5.5, 5.5, 1.5 ) ) ] } )
     , ( "48729a.dat", { studs = [], antiStuds = [], others = [ ( "bar", ( 0, 12, 0 ), ( 0, 1, 0 ) ), ( "bar", ( 0, 26, 0 ), ( 0, 1, 0 ) ), ( "clip", ( 0, 0, 0 ), ( 0, 0, 1 ) ) ], boxes = [ ( ( -4, 6.4, -4 ), ( 4, 31, 4 ) ) ] } )
-    , ( "64644.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 40, 0 ) ], others = [ ( "clip", ( 0, 2, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 40, 8 ) ) ] } )
+    , ( "64644.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [ ( 0, 40, 0 ) ], others = [ ( "barHole", ( 0, 2, 0 ), ( 0, -1, 0 ) ) ], boxes = [ ( ( -8, -4, -8 ), ( 8, 40, 8 ) ) ] } )
     , ( "4790.dat", { studs = [ ( 0, 0, 0 ) ], antiStuds = [], others = [ ( "pin", ( 0, 31, 0 ), ( 0, 1, 0 ) ) ], boxes = [ ( ( -9, -4, -9 ), ( 9, 40, 9 ) ), ( ( -52, 0, -52 ), ( 52, 14, 52 ) ) ] } )
     , ( "2417.dat", { studs = [ ( -40, 0, 0 ), ( -40, 0, 20 ), ( -40, 0, 40 ), ( -20, 0, -40 ), ( -20, 0, -20 ), ( -20, 0, 40 ), ( 0, 0, -60 ), ( 0, 0, 0 ), ( 20, 0, -40 ), ( 20, 0, -20 ), ( 20, 0, 40 ), ( 40, 0, 0 ), ( 40, 0, 20 ), ( 40, 0, 40 ) ], antiStuds = [ ( -40, 8, 0 ), ( -40, 8, 40 ), ( 0, 8, -60 ), ( 0, 8, 0 ), ( 40, 8, 0 ), ( 40, 8, 40 ) ], others = [], boxes = [ ( ( -48, -4, -68 ), ( 48, 8, 48 ) ) ] } )
     , ( "3470.dat", { studs = [], antiStuds = [ ( -10, 8, -10 ), ( -10, 8, 10 ), ( 10, 8, -10 ), ( 10, 8, 10 ) ], others = [], boxes = [ ( ( -24, 0, -24 ), ( 24, 8, 24 ) ), ( ( -43, -136, -43 ), ( 43, 0, 43 ) ) ] } )
@@ -4278,7 +4332,7 @@ checkBarInClip barFile clipFile clipMatrix clipPosition clipAxis =
             let
                 targets =
                     worldPointsOf clipMatrix 1 clipPart
-                        |> List.filter (\t -> t.connType == ClipMale { width = 4.0 })
+                        |> List.filter (\t -> t.connType == ClipMale { width = 4.0 } || t.connType == BarHole { diameter = 4.0 })
 
                 nearMatrix =
                     Mat4.makeTranslate (Vec3.add clipPosition (vec3 3 -25 2))
@@ -4437,12 +4491,13 @@ microscaleCatalogTests =
                 case knownCatalogPart "14418.dat" of
                     Just conn ->
                         conn.connections
-                            |> List.filter (\c -> c.connType == BallSocketFemale)
+                            |> List.filter (\c -> c.connType == BallSocketFemale Joint8)
                             |> List.map (\c -> ( roundTriple c.localPosition, roundTriple c.normal ))
                             |> Expect.equal [ ( ( 30, 4, 0 ), ( 1, 0, 0 ) ) ]
 
                     Nothing ->
                         Expect.fail "14418.dat is not a catalog part"
+        , describe "rotational halves snap into their mated pose" rotationalSnapTests
         , test "32498 double bevel 36T has its centre and two side axle holes and two pin holes along Z" <|
             \_ ->
                 case knownCatalogPart "32498.dat" of
@@ -4585,16 +4640,16 @@ microscaleCatalogTests =
 
                                 ringZs part =
                                     part.connections
-                                        |> List.filter (\c -> c.connType == ClipMale { width = 4.0 })
+                                        |> List.filter (\c -> c.connType == BarHole { diameter = 4.0 })
                                         |> List.map (.localPosition >> Vec3.getZ)
                             in
                             Expect.all
                                 [ \_ -> Expect.equal [ 0, 100 ] (ringZs straight)
                                 , \_ -> Expect.equal [ 0, 100 ] (ringZs catenary)
                                 , \_ ->
-                                    case solveSnap 20 0 (Mat4.makeTranslate3 1 -41 18) straight.connections bar of
+                                    case solveSnap 20 0 (Mat4.makeTranslate3 1 -37 18) straight.connections bar of
                                         Just snap ->
-                                            Mat4.transform snap.snapMatrix (vec3 0 2 0)
+                                            Mat4.transform snap.snapMatrix (vec3 0 -2 0)
                                                 |> Vec3.distance (vec3 0 -40 16)
                                                 |> Expect.lessThan 0.01
 
@@ -4607,3 +4662,103 @@ microscaleCatalogTests =
                             Expect.fail "92338-f1.dat, 92338-f2.dat or 3711.dat is not a catalog part"
             ]
         ]
+
+
+{-| Snap `dragged` (starting at `start`) onto `target` placed at `targetMatrix`,
+using only rotational points of both, and return the dragged part's matrix.
+-}
+snapRotational : String -> Mat4 -> String -> Mat4 -> Maybe Mat4
+snapRotational dragged start target targetMatrix =
+    case ( knownCatalogPart dragged, knownCatalogPart target ) of
+        ( Just d, Just t ) ->
+            let
+                rotational =
+                    List.filter (.connType >> Connectivity.isRotational)
+            in
+            solveSnap 20 0 start (rotational d.connections) (rotational (worldPointsOf targetMatrix 1 t))
+                |> Maybe.map .snapMatrix
+
+        _ ->
+            Nothing
+
+
+rotationalSnapTests : List Test
+rotationalSnapTests =
+    [ test "3679 on 3680 (D5): the top's disc fills the base's recess, its top face flush with the base's (origins coincide)" <|
+        \_ ->
+            case snapRotational "3679.dat" (Mat4.makeTranslate3 2 -6 1) "3680.dat" Mat4.identity of
+                Just m ->
+                    Expect.all
+                        [ \_ -> Mat4.transform m (vec3 0 0 0) |> roundTriple |> Expect.equal ( 0, 0, 0 )
+
+                        -- the disc's top face (local y 0) is the base's top face (y 0),
+                        -- its underside (y 4) the recess floor, the post (y 4..8) in the hole
+                        , \_ -> Mat4.transform m (vec3 0 4 0) |> roundTriple |> Expect.equal ( 0, 4, 0 )
+                        , \_ -> Connectivity.transformDirection m (vec3 0 -1 0) |> roundTriple |> Expect.equal ( 0, -1, 0 )
+                        ]
+                        ()
+
+                Nothing ->
+                    Expect.fail "3679.dat did not snap onto 3680.dat"
+    , test "99010 on 99009: origins coincide" <|
+        \_ ->
+            snapRotational "99010.dat" (Mat4.makeTranslate3 3 -5 0) "99009.dat" Mat4.identity
+                |> Maybe.map (\m -> roundTriple (Mat4.transform m (vec3 0 0 0)))
+                |> Expect.equal (Just ( 0, 0, 0 ))
+    , test "4276b onto 4275b: pivots meet at (30, 4, 0), the halves on either side" <|
+        \_ ->
+            case snapRotational "4276b.dat" (Mat4.mul (Mat4.makeTranslate3 62 1 0) (Mat4.makeRotate pi (vec3 0 1 0))) "4275b.dat" Mat4.identity of
+                Just m ->
+                    Expect.all
+                        [ \_ -> Mat4.transform m (vec3 30 4 0) |> roundTriple |> Expect.equal ( 30, 4, 0 )
+                        , \_ -> Mat4.transform m (vec3 0 0 0) |> roundTriple |> Expect.equal ( 60, 0, 0 )
+                        ]
+                        ()
+
+                Nothing ->
+                    Expect.fail "4276b.dat did not snap onto 4275b.dat"
+    , test "44570 onto 44568: both click pivots meet, origins 50 apart on Z" <|
+        \_ ->
+            snapRotational "44570.dat" (Mat4.makeTranslate3 1 1 -48) "44568.dat" Mat4.identity
+                |> Maybe.map (\m -> roundTriple (Mat4.transform m (vec3 0 0 0)))
+                |> Expect.equal (Just ( 0, 0, -50 ))
+    , test "14418's socket snaps onto 14417's ball (ball centre on socket centre)" <|
+        \_ ->
+            snapRotational "14418.dat" (Mat4.mul (Mat4.makeTranslate3 1 0 -49) (Mat4.makeRotate (-pi / 2) (vec3 0 1 0))) "14417.dat" Mat4.identity
+                |> Maybe.map (\m -> roundTriple (Mat4.transform m (vec3 30 4 0)))
+                |> Expect.equal (Just ( 0, 4, -20 ))
+    , test "6628's tow ball snaps into 92013's socket (40, 10, 0), its pin pointing out of the socket" <|
+        \_ ->
+            case snapRotational "6628.dat" (Mat4.makeTranslate3 52 9 1) "92013.dat" Mat4.identity of
+                Just m ->
+                    Expect.all
+                        [ \_ -> Mat4.transform m (vec3 -10 0 0) |> roundTriple |> Expect.equal ( 40, 10, 0 )
+                        , \_ -> Connectivity.transformDirection m (vec3 1 0 0) |> roundTriple |> Expect.equal ( 1, 0, 0 )
+                        ]
+                        ()
+
+                Nothing ->
+                    Expect.fail "6628.dat did not snap into 92013.dat"
+    , test "6628's tow ball does not snap into 14418's Joint-8 socket" <|
+        \_ ->
+            snapRotational "6628.dat" (Mat4.makeTranslate3 40 4 0) "14418.dat" Mat4.identity
+                |> Expect.equal Nothing
+    , test "a bar end seats in 3062b's hollow stud, the bar standing on the stud's floor" <|
+        \_ ->
+            case ( knownCatalogPart "87994.dat", knownCatalogPart "3062b.dat" ) of
+                ( Just bar, Just brick ) ->
+                    let
+                        holes =
+                            worldPointsOf Mat4.identity 1 brick |> List.filter (\t -> t.connType == BarHole { diameter = 4.0 })
+                    in
+                    -- 87994 runs along +Y from its origin; turned upside down it stands up
+                    case solveSnap 20 0 (Mat4.mul (Mat4.makeTranslate3 1 2 0) (Mat4.makeRotate pi (vec3 1 0 0))) bar.connections holes of
+                        Just snap ->
+                            Mat4.transform snap.snapMatrix (vec3 0 0 0) |> roundTriple |> Expect.equal ( 0, 0, 0 )
+
+                        Nothing ->
+                            Expect.fail "87994.dat did not seat in 3062b.dat's hollow stud"
+
+                _ ->
+                    Expect.fail "87994.dat or 3062b.dat is not a catalog part"
+    ]

@@ -38,7 +38,7 @@ import Data
 import Dict exposing (Dict)
 import Expect
 import Gear.Types exposing (GearAxis(..))
-import LDraw.Connectivity exposing (ConnectionPoint, ConnectionType(..), PartConnectivity, knownCatalogEntry)
+import LDraw.Connectivity exposing (ConnectionPoint, ConnectionType(..), HingeStyle(..), PartConnectivity, knownCatalogEntry)
 import LDraw.KnownMismatches as KnownMismatches
 import LDraw.PartGeometryFacts as Facts exposing (Connector, ConnectorKind, PartFacts, Triple)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
@@ -66,7 +66,6 @@ allowList =
                , ( ( "15712.dat", "bar (candidate) count" ), "the candidate is the clip's bar seat, not a bar" )
                , ( ( "2555.dat", "clip count" ), "the clip has no clip primitive (drawn with plain cylinders)" )
                , ( ( "2555.dat", "bar (candidate) count" ), "the candidate is the clip's bar seat, not a bar" )
-               , ( ( "4081b.dat", "clip count" ), "the clip ring has no clip primitive (drawn with hollow-stud ends)" )
                , ( ( "4081b.dat", "stud missing" ), "the clip ring's hollow-stud ends are not studs a part plugs onto" )
                , ( ( "3711.dat", "clip count" ), "chain link: clip and bar are modelled, the geometry has no primitive for either" )
                , ( ( "3711.dat", "bar (candidate) count" ), "chain link: clip and bar are modelled, the geometry has no primitive for either" )
@@ -78,8 +77,12 @@ allowList =
                , ( ( "4790.dat", "bar (candidate) count" ), "the ship's wheel spokes and handles, and the bore of its hollow pin: not bars" )
                , ( ( "64644.dat", "bar (candidate) count" ), "the inner wall of the telescope's lower barrel, not a bar" )
                ]
-            ++ List.map (\file -> ( ( file, "clip count" ), "hollow stud (stud2a) whose bore holds a bar, modelled as a clip; the geometry has no clip primitive" ))
-                [ "92338-f1.dat", "92338-f2.dat", "30104k01.dat", "64644.dat" ]
+            ++ [ ( ( "2736.dat", "ball count" ), "the tow ball is drawn with a plain sphere (8-8sphe r8 at (-12, 0, 0)), not a ball primitive" )
+               , ( ( "6628.dat", "ball count" ), "the tow ball is drawn with a plain sphere (8-8sphe r8 at (-10, 0, 0)), not a ball primitive" )
+               , ( ( "53585.dat", "ball count" ), "the Constraction ball (r12.8 round the origin) is drawn with polygons, not a ball primitive" )
+               , ( ( "92013.dat", "ball socket count" ), "the tow-ball socket is drawn with polygons (housing r13 round (40, 10, 0)), not a socket primitive" )
+               , ( ( "60176.dat", "ball socket count" ), "the Constraction socket is drawn with polygons (inner r12.75 round (0, 0, -20)), not a socket primitive" )
+               ]
             ++ [ ( ( "41769a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ −8 at z 10, ≈ −13.4 at z 30) leaves no room for a stud on the x = −10 column" )
                , ( ( "41770a.dat", "anti-stud missing" ), "wedge plate: the tube primitives are drawn whole, but the taper wall (inner face x ≈ 8 at z 10, ≈ 13.4 at z 30) leaves no room for a stud on the x = 10 column" )
                ]
@@ -502,6 +505,9 @@ segmentMismatches pf conn =
         families =
             [ PinHoles, AxleHoles, Pins, Axles ]
 
+        swivelPins =
+            List.filter (\p -> p.connType == HingeMale SwivelHinge) conn.connections
+
         perFamily family =
             let
                 geoHere =
@@ -510,9 +516,10 @@ segmentMismatches pf conn =
                 tableHere =
                     List.filter (\( f, _ ) -> f == family) table |> List.map Tuple.second
 
-                -- Geometry connectors with no table point of their own type.
+                -- Geometry connectors with no table point of their own type. A
+                -- swivel hinge's pin (connect2 on 2430) is its hinge point.
                 missing =
-                    List.filter (\g -> not (List.any (onSegment g) tableHere)) geoHere
+                    List.filter (\g -> not (List.any (onSegment g) tableHere) && not (family == Pins && List.any (onSegment g) swivelPins)) geoHere
 
                 wrongTypeOn g =
                     List.filterMap
@@ -602,7 +609,7 @@ pointText p =
 
 
 
--- ── Clips, balls, bars ──────────────────────────────────────────────────────
+-- ── Clips, hinges, balls, bars, bar holes ─────────────────────────────────
 
 
 countMismatches : PartFacts -> PartConnectivity -> List ( String, String )
@@ -630,6 +637,22 @@ countMismatches pf conn =
                 _ ->
                     False
 
+        isBall t =
+            case t of
+                BallMale _ ->
+                    True
+
+                _ ->
+                    False
+
+        isSocket t =
+            case t of
+                BallSocketFemale _ ->
+                    True
+
+                _ ->
+                    False
+
         compare label geoN tableN =
             if (geoN == 0) /= (tableN == 0) then
                 Just ( label ++ " count", "geometry " ++ String.fromInt geoN ++ ", table " ++ String.fromInt tableN )
@@ -638,10 +661,121 @@ countMismatches pf conn =
                 Nothing
     in
     List.filterMap identity
-        [ compare "clip" (geoCount [ Facts.Clip, Facts.ClickHinge, Facts.HingeFinger ]) (tableCount isClip)
-        , compare "ball" (geoCount [ Facts.Ball ]) (tableCount ((==) BallMale))
-        , compare "ball socket" (geoCount [ Facts.BallSocket ]) (tableCount ((==) BallSocketFemale))
+        [ compare "clip" (geoCount [ Facts.Clip ]) (tableCount isClip)
+        , compare "ball" (geoCount [ Facts.Ball ]) (tableCount isBall)
+        , compare "ball socket" (geoCount [ Facts.BallSocket ]) (tableCount isSocket)
         , compare "bar (candidate)" (geoCount [ Facts.BarCandidate ]) (tableCount isBar)
+        ]
+        ++ hingeMismatches pf conn
+        ++ barHoleMismatches pf conn
+
+
+isHingePoint : ConnectionType -> Bool
+isHingePoint t =
+    case t of
+        HingeMale _ ->
+            True
+
+        HingeFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Hinge primitives (`clh*` click fingers, `h1`/`h2` finger knuckles) against
+the table's hinge points: each primitive needs a pivot point within 12 LDU of it
+whose axis is across the primitive's own axis (the knuckles ring the pivot); a
+hinge point is extra if no primitive is near it, except in Hinge-category parts
+whose hinges have no primitive (3937/3938 knuckles, the 2429/2430 swivel).
+-}
+hingeMismatches : PartFacts -> PartConnectivity -> List ( String, String )
+hingeMismatches pf conn =
+    let
+        prims =
+            List.filter (\c -> c.kind == Facts.ClickHinge || c.kind == Facts.HingeFinger) pf.connectors
+
+        pivots =
+            List.filter (.connType >> isHingePoint) conn.connections
+
+        serves g p =
+            Vec3.distance (toVec g.position) p.localPosition
+                <= 12
+                && abs (Vec3.dot (toVec g.axis) (Vec3.normalize p.normal))
+                < 0.1
+
+        missing =
+            List.filter (\g -> not (List.any (serves g) pivots)) prims
+
+        extra =
+            if List.isEmpty prims && pf.category == "Hinge" then
+                []
+
+            else
+                List.filter (\p -> not (List.any (\g -> serves g p) prims)) pivots
+    in
+    List.filterMap identity
+        [ nonEmpty "hinge missing" (List.map (\g -> tripleText g.position ++ " " ++ g.primitive) missing)
+        , nonEmpty "hinge extra" (List.map pointText extra)
+        ]
+
+
+{-| Bar holes (D6) against the geometry's hollow studs: every `HollowStudBore`
+(an r4 bore below a hollow stud, or a closed ring's bore) needs a `BarHole` on
+its line within its extent (plus the 4 LDU stud above it); a `BarHole` must sit
+on such a bore or in a hollow stud (`stud2*`, within its 4 LDU). Hollow studs
+without a `BarHole` are not judged (most open studs are not modelled as holes).
+-}
+barHoleMismatches : PartFacts -> PartConnectivity -> List ( String, String )
+barHoleMismatches pf conn =
+    let
+        bores =
+            ofKind Facts.HollowStudBore pf
+
+        hollowStuds =
+            ofKind Facts.Stud pf |> List.filter (\c -> String.startsWith "stud2" c.primitive)
+
+        holes =
+            conn.connections
+                |> List.filter
+                    (\p ->
+                        case p.connType of
+                            BarHole _ ->
+                                True
+
+                            _ ->
+                                False
+                    )
+
+        -- On the line through `origin` along `axis`, `from`..`to` along it.
+        onLine origin axis from to p =
+            let
+                offset =
+                    Vec3.sub p.localPosition origin
+
+                along =
+                    Vec3.dot offset axis
+
+                perp =
+                    Vec3.length (Vec3.sub offset (Vec3.scale along axis))
+            in
+            perp < 1 && along >= from - 0.5 && along <= to + 0.5 && abs (Vec3.dot (Vec3.normalize p.normal) axis) > 0.99
+
+        inBore g =
+            onLine (toVec g.position) (toVec g.axis) (-(g.length / 2) - 4) (g.length / 2 + 4)
+
+        inStud g =
+            onLine (toVec g.position) (toVec g.axis) 0 4
+
+        missing =
+            List.filter (\g -> not (List.any (inBore g) holes)) bores
+
+        extra =
+            List.filter (\p -> not (List.any (\g -> inBore g p) bores || List.any (\g -> inStud g p) hollowStuds)) holes
+    in
+    List.filterMap identity
+        [ nonEmpty "bar hole missing" (List.map segmentText missing)
+        , nonEmpty "bar hole extra" (List.map pointText extra)
         ]
 
 
