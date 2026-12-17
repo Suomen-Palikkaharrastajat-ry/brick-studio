@@ -153,14 +153,15 @@ test('a refused candidate does not cut an offer in progress, and gives up after 
   assert.equal(a.state().role, 'player')
   // An offer is being connected to A's new viewer: no retry cuts it.
   const v = Array.from(env.hub.viewers.values()).at(-1)
-  v.pc = {}
+  v.pc = { connectionState: 'connecting' }
   const starts = env.hub.starts
   await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 4, 500)
   assert.equal(env.hub.starts, starts)
   assert.equal(env.hub.viewers.get(v.viewerId), v, 'the viewer is kept')
-  // No offer after all: a bounded number of retries, then it just waits.
-  v.pc = null
+  // The offer failed (ICE): retries go on, a bounded number, then it waits.
+  v.pc.connectionState = 'failed'
   await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 40, 1000)
+  assert.ok(env.hub.refusals > 1, 'a failed offer does not block the retries')
   assert.ok(env.hub.refusals <= 1 + MP_TIMING.MAX_TAKEOVER_RETRIES)
   const refusals = env.hub.refusals
   await clock.run(MP_TIMING.CANDIDATE_STAGGER_MS * 40, 1000)
@@ -197,4 +198,24 @@ test('a race in progress goes on after a handoff; a countdown restarts', async (
     await clock.run(4000)
     assert.equal(a.state().status, 'in_race')
   }
+})
+
+test('a frozen host that saw its channels close before its signalling still steps down', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a, b] } = await openRoom(env, clock)
+  const old = env.hub.broadcaster
+  // The channels close first: the host marks every guest seat dropped...
+  const ids = Array.from(old.dcs.keys())
+  old.closeLinks()
+  for (const id of ids) old.opts.onParticipantLeave(id)
+  await clock.run(100)
+  assert.ok(host.conn().seats.filter((st) => st.slot !== 1).every((st) => !st.connected))
+  // ...and only then its signalling is replaced.
+  old.dropSignal()
+  await clock.run(MP_TIMING.GRACE_UNEXPLAINED_MS + MP_TIMING.DEMOTE_AFTER_MS)
+  assert.equal(a.state().role, 'host')
+  assert.equal(host.state().role, 'player')
+  assert.equal(host.state().mySlot, 1)
+  assert.equal(b.conn().state, 'connected')
 })

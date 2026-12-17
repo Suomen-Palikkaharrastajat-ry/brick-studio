@@ -256,7 +256,8 @@ test('a reloaded guest whose old channel still looks open gets its own seat back
   env.hub.viewers.delete('v1')
   const a2 = reloadPage(env, clock, a)
   a2.mgr.resumeOrJoin('ROOMA', 'G1', 'Boat1')
-  await clock.run(300)
+  // The host waits for the old channel's next ping; none comes.
+  await clock.run(MP_TIMING.HOST_PING_MS + 1500)
   assert.equal(a2.state().mySlot, 2)
   assert.equal(a2.mgr.playerId, a.mgr.playerId)
   assert.equal(env.hub.broadcaster.dcs.has('v1'), false, 'the old channel is dropped')
@@ -287,4 +288,23 @@ test('a guest of an older host (no pings) does not report it lost for its silenc
   assert.equal(a.conn().state, 'connected')
   await clock.run(MP_TIMING.HOST_SILENCE_MS * 3)
   assert.equal(a.conn().state, 'connected')
+})
+
+test('a second live tab with the very same ids gets its own seat, not the first tab\'s', async () => {
+  const env = createRoomHub()
+  const clock = createClock()
+  const { host, players: [a] } = await openRoom(env, clock, 1)
+  // Both tabs share player id and tab id (the BroadcastChannel check failed).
+  const copy = new MemStorage()
+  for (const [k, v] of a.storage.map) copy.setItem(k, v)
+  const dup = makePage(env, clock, { storage: copy })
+  dup.mgr.joinRoom('ROOMA', 'Dup', 'Raft')
+  await clock.run(MP_TIMING.HOST_PING_MS * 3)
+  assert.equal(a.state().mySlot, 2)
+  assert.equal(dup.state().mySlot, 3)
+  assert.notEqual(dup.mgr.playerId, a.mgr.playerId)
+  await clock.run(MP_TIMING.HOST_PING_MS * 5)
+  assert.equal(a.state().mySlot, 2, 'no ping-pong')
+  assert.equal(dup.state().mySlot, 3)
+  assert.equal(host.conn().seats.every((st) => st.connected), true)
 })

@@ -365,7 +365,9 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   let noticeUntil = 0
   let pendingRejoinNotice = false
   let hostDisconnectedAt = 0 // host: when its signalling dropped (0: up)
-  let guestsAtDrop = 0 // host: connected guests when its signalling dropped
+  let everHadGuest = false // host: a guest joined this room (on this page)
+  const viewerLastMsg = new Map() // host: viewerId -> when it last sent anything
+  let lastGuestPing = 0
   let lastRoomSnapshot = null // guest: the latest room_state, for a takeover
   let successorId = '' // guest: the player the leaving host named
   let takeoverTimer = null
@@ -876,13 +878,20 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       emitConnection()
     }
     if (t - lastSave >= MP_TIMING.SESSION_SAVE_MS) saveSession()
-    // A host whose signalling has been failing for a while, that had guests
-    // when it dropped and has none left on its channels, was most likely
+    if (role === 'player' && viewer && joinSent && t - lastGuestPing >= MP_TIMING.HOST_PING_MS) {
+      // Lets the host tell a live tab from a dead one (older hosts ignore it).
+      lastGuestPing = t
+      try { viewer.sendMessage({ type: 'ping' }) } catch {}
+    }
+    // A host whose signalling has been failing for a while, whose room has
+    // (or had) other players and none left on its channels, was most likely
     // replaced: become a guest of the room (never closing it). If nobody
-    // hosts after all, it takes the room back (see becomeGuest). A host
-    // that had no guests just keeps reconnecting.
+    // hosts after all, it takes the room back (see becomeGuest). A lobby
+    // host that never had a guest just keeps reconnecting. (Not "guests
+    // connected when it dropped": a frozen host may see its channels close
+    // before its signalling does.)
     if (
-      role === 'host' && broadcaster && hostDisconnectedAt && guestsAtDrop > 0 &&
+      role === 'host' && broadcaster && hostDisconnectedAt && (everHadGuest || players.size > 1) &&
       t - hostDisconnectedAt > MP_TIMING.DEMOTE_AFTER_MS &&
       (broadcaster.openChannelCount?.() ?? 0) === 0
     ) {
@@ -973,6 +982,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     hostPlayerId = myPlayerId
     players.clear()
     viewerSlotMap.clear()
+    viewerLastMsg.clear()
     playerSlots.clear()
     eventLogs.clear()
     for (const id of purgeTimers.values()) timers.clearTimeout(id)
@@ -1048,7 +1058,8 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       takeoverTimer = null
       if (session !== mySession || role !== 'player' || connState !== 'host_lost') return
       // A host is reaching this page (offer accepted, channel opening).
-      if (viewer && (viewer.pc || viewer.dc)) {
+      const pcState = viewer?.pc?.connectionState
+      if (viewer && (viewer.dc?.readyState === 'connecting' || pcState === 'new' || pcState === 'connecting')) {
         scheduleRetakeover(snap, attempt + 1)
         return
       }
@@ -1195,10 +1206,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
             onStatus: (status) => {
               if (broadcaster !== b || session !== mySession) return
               if (status === 'reconnecting') {
-                if (!hostDisconnectedAt) {
-                  hostDisconnectedAt = now()
-                  guestsAtDrop = Array.from(players.values()).filter((p) => p.slot !== mySlot && p.connected !== false).length
-                }
+                if (!hostDisconnectedAt) hostDisconnectedAt = now()
                 setConn('reconnecting')
               } else if (status === 'live') {
                 hostDisconnectedAt = 0
@@ -1334,10 +1342,32 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
    * Resilient host: the seat of a joining player, by its player id (its own
    * seat back), else the seat it asks for (`lastSlot`) if free, else any.
    */
-  function seatFor(viewerId, msg) {
+  /** A guest's channel counts as live if it sent anything this recently (guests ping every HOST_PING_MS). */
+  const GUEST_LIVE_MS = MP_TIMING.HOST_PING_MS + 1000
+
+  /**
+   * The seat of `pid` is held by another open channel of the same tab id:
+   * a reload whose old channel has not closed yet, or (when the
+   * BroadcastChannel check failed) a second tab with the very same ids.
+   * Returns the holder's viewer id, or ''.
+   */
+  function sameTabHolder(viewerId, msg) {
+    if (!validPlayerId(msg.playerId)) return ''
+    const held = playerSlots.get(msg.playerId)
+    const holder = held ? players.get(held) : null
+    if (!holder || holder.playerId !== msg.playerId || holder.connected === false) return ''
+    if (!holder.viewerId || holder.viewerId === viewerId || holder.tabId !== msg.tabId) return ''
+    if (broadcaster?.dcs?.get?.(holder.viewerId)?.readyState !== 'open') return ''
+    return holder.viewerId
+  }
+
+  function seatFor(viewerId, msg, forceFresh = false) {
     let pid = validPlayerId(msg.playerId) ? msg.playerId : ''
     let assignedPlayerId = ''
-    if (pid) {
+    if (pid && forceFresh) {
+      pid = randomId()
+      assignedPlayerId = pid
+    } else if (pid) {
       const heldSlot = playerSlots.get(pid)
       const holder = heldSlot ? players.get(heldSlot) : null
       // A duplicated tab claims an id that is live elsewhere: give it its own.
@@ -1366,9 +1396,26 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     return { slot, pid, assignedPlayerId }
   }
 
-  async function handleJoin(viewerId, msg) {
+  async function handleJoin(viewerId, msg, sameTab = null) {
     const mySession = session
-    const seat = resilient ? seatFor(viewerId, msg) : { slot: allocateSlot(viewerId) }
+    let forceFresh = false
+    if (resilient) {
+      const old = sameTabHolder(viewerId, msg)
+      if (old) {
+        const last = viewerLastMsg.get(old) || 0
+        if (sameTab && last > sameTab.since) {
+          // The other channel is still talking: a second live tab, not a reload.
+          forceFresh = true
+        } else if (!sameTab && now() - last < GUEST_LIVE_MS) {
+          // Cannot tell yet: wait for the old channel's next ping (or silence).
+          timers.setTimeout(() => {
+            if (session === mySession) handleJoin(viewerId, msg, { since: last })
+          }, last + GUEST_LIVE_MS - now())
+          return
+        }
+      }
+    }
+    const seat = resilient ? seatFor(viewerId, msg, forceFresh) : { slot: allocateSlot(viewerId) }
     const assignedSlot = seat.slot
     if (!assignedSlot) {
       // Room full: tell this viewer, so it does not wait in the lobby forever.
@@ -1436,6 +1483,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     }
     assignVehicle(viewerId, record, id)
 
+    if (resilient && assignedSlot !== mySlot) everHadGuest = true
     if (isNew) {
       // Welcome only this viewer with its slot.
       const extra = { targetViewerId: viewerId, assignedSlot }
@@ -1480,6 +1528,10 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
   function handleViewerMessage(viewerId, msg) {
     if (!msg || typeof msg !== 'object') return
+    if (resilient) {
+      viewerLastMsg.set(viewerId, now())
+      if (msg.type === 'ping') return
+    }
     if (exchange.handleMessage(viewerId, msg)) return
 
     if (msg.type === 'leaving' && resilient) {
@@ -1834,6 +1886,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     }
     players.clear()
     viewerSlotMap.clear()
+    viewerLastMsg.clear()
     roomCapacity = DEFAULT_CAPACITY
     legacyInline.clear()
     deliveredToElm.clear()
@@ -1845,6 +1898,7 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
     lostReason = ''
     hostSlot = 1
     hostDisconnectedAt = 0
+    everHadGuest = false
     lastRoomSnapshot = null
     successorId = ''
     joinSent = false
