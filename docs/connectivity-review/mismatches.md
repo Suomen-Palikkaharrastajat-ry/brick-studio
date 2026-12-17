@@ -26,6 +26,8 @@ Total: 176 geometry mismatches over 111 parts; 21 name-list problems; 11 missing
 
 **After P3 (`LDraw.MovedParts` aliases + `canonicalPart`, see PLAN.md "P3 result"):** KnownMismatches unchanged (7 rows, all P4). PartNameListsTest baseline 21 → 17 rows: the four "no knownCatalogPart entry" rows for 4275/4276/44301/44302 cleared (they resolve through their aliases); the "hidden, moved to … which the list lacks" rows stay for P4. 22 duplicate table entries of moved/legacy names were deleted (they resolve through the alias map now), so CuratedCoverageTest has no `legacyEntries` left: every table key is curated. Moved stubs are judged through their target in CuratedGeometryTest (4 stub allow-list rows dropped).
 
+**After P4 (hinge / turntable / ball / bar-hole connection types, Joint + Health rewrite, see PLAN.md "P4 result"):** KnownMismatches is **empty** (the 6 hinge clip-count rows became hinge points checked by the new `hinge missing`/`hinge extra` rules; 2430's swivel pin is its `HingeMale SwivelHinge` point). PartNameListsTest baseline 17 → 0 (Gear.Joint's four name lists are gone). New per-issue allow-list rows: ball/socket count for 2736, 6628, 53585, 92013, 60176 (their balls and sockets are drawn without ball primitives; centres measured); 4081b's and the chain ends'/64644's clip-count rows went (they are bar holes now, checked against `HollowStudBore` by `bar hole missing`/`bar hole extra`).
+
 By issue: box differs 84, bar (candidate) count 16, anti-stud not next to a tube 13, clip count 12, axle hole extra 11, axle hole missing 9, stud missing 6, pin hole extra 5, anti-stud missing 4, pin hole missing 4, stud extra 3, axle missing 2, pin extra 2, pin friction differs 2, pin missing 1, axle hole wrong type 1, axle extra 1
 
 ## Method
