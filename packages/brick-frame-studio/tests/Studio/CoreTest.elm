@@ -2377,6 +2377,40 @@ latticeSuite =
                     |> firstPosition
                     |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getY p), round (Vec3.getZ p) ))
                     |> Expect.equal (Just ( 10, -24, 20 ))
+        , test "a 1×2 tile (anti-studs only) turned 90° is re-snapped like a brick" <|
+            \_ ->
+                loadedParts [ ( "3069b.dat", vec3 0 -8 10 ) ]
+                    |> selectAllPlacements
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 10, 20 ))
+        , test "a lone Technic brick 3700 turned 90° is re-snapped like a 1×2 brick" <|
+            \_ ->
+                loadedParts [ ( "3700.dat", vec3 0 -24 10 ) ]
+                    |> selectAllPlacements
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 10, 20 ))
+        , test "a Technic brick 3700 held by a pin outside the selection is not re-snapped" <|
+            \_ ->
+                -- The 3673 lies along X through the hole centre (0, -14, 10),
+                -- which stays put when the brick turns about its own centre.
+                loadedParts [ ( "3700.dat", vec3 0 -24 10 ), ( "3673.dat", vec3 0 -14 10 ) ]
+                    |> (\m -> { m | selection = Set.singleton 0 })
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 0, 10 ))
+        , test "a Technic brick 3700 turned together with its pin is re-snapped" <|
+            \_ ->
+                loadedParts [ ( "3700.dat", vec3 0 -24 10 ), ( "3673.dat", vec3 0 -14 10 ) ]
+                    |> selectAllPlacements
+                    |> turnLeft
+                    |> firstPosition
+                    |> Maybe.map (\p -> ( round (Vec3.getX p), round (Vec3.getZ p) ))
+                    |> Expect.equal (Just ( 10, 20 ))
         , test "a turn in fine mode is not re-snapped" <|
             \_ ->
                 loadedParts [ ( "3004.dat", vec3 0 -24 10 ) ]

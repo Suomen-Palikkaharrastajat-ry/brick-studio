@@ -1,6 +1,8 @@
 module Simulation.Meshes exposing
     ( ComponentMeshRender
     , ComponentRender
+    , Connector
+    , ConnectorKind(..)
     , DrivenAxle
     , GearRender
     , buildCoaxialMeshRenders
@@ -8,6 +10,7 @@ module Simulation.Meshes exposing
     , buildComponentRenders
     , buildDrivenAxles
     , buildGearMeshes
+    , extractConnectors
     , lookupPartLines
     , rotationAround
     , toYUpPoint
@@ -477,7 +480,7 @@ topLevelCoaxialGear cache drivenAxles line gears =
                                          else
                                             []
                                         )
-                                            ++ (if isFrictionShaft axle.file then
+                                            ++ (if hasPinShaft axle.file then
                                                     pinHolePoints
 
                                                 else
@@ -580,53 +583,40 @@ cleanPartFile partFile =
         |> String.toLower
 
 
+{-| Whether a shaft part turns the axle holes on its line: it has an axle male
+point in the connection table (`Connectivity.knownCatalogPart`, aliases
+followed). A part without a table entry is assumed to be an axle.
+-}
 hasAxleShaft : String -> Bool
 hasAxleShaft file =
-    case cleanPartFile file of
-        "2780" ->
-            False
+    case Connectivity.knownCatalogPart (cleanPartFile file) of
+        Just conn ->
+            List.any (\c -> Connectivity.isAxleMale c.connType) conn.connections
 
-        "3673" ->
-            False
-
-        "6558" ->
-            False
-
-        "32556" ->
-            False
-
-        "32556a" ->
-            False
-
-        "4274" ->
-            False
-
-        "89678" ->
-            False
-
-        _ ->
+        Nothing ->
             True
 
 
-isFrictionShaft : String -> Bool
-isFrictionShaft file =
-    case cleanPartFile file of
-        "2780" ->
-            True
+{-| Whether a shaft part turns the pin holes on its line: it has a Technic pin
+male point in the connection table (friction or not: a gear on a pin turns
+with it in the simulation; 3673 and 4274 count, as 2780 and 43093 do).
+-}
+hasPinShaft : String -> Bool
+hasPinShaft file =
+    case Connectivity.knownCatalogPart (cleanPartFile file) of
+        Just conn ->
+            List.any
+                (\c ->
+                    case c.connType of
+                        Connectivity.TechnicPinMale _ ->
+                            True
 
-        "43093" ->
-            True
+                        _ ->
+                            False
+                )
+                conn.connections
 
-        "6558" ->
-            True
-
-        "4274" ->
-            True
-
-        "89678" ->
-            True
-
-        _ ->
+        Nothing ->
             False
 
 
@@ -645,7 +635,7 @@ componentGearHoles component =
 
         Components.AxleLike ->
             if hasAxleShaft component.partFile then
-                if isFrictionShaft component.partFile then
+                if hasPinShaft component.partFile then
                     [ Gear.AxleHole, Gear.PinHole ]
 
                 else
@@ -824,117 +814,41 @@ buildDrivenAxles cache components gears =
             )
 
 
+{-| A hole a shaft can turn: an axle hole or a pin hole.
+-}
 type ConnectorKind
     = AxleHole
     | PinHole
 
 
+{-| A hole of a part, in part space.
+-}
 type alias Connector =
     { kind : ConnectorKind
     , localPosition : Vec3.Vec3
     }
 
 
-isAxleHoleReference : String -> Bool
-isAxleHoleReference file =
-    let
-        lower =
-            String.toLower file
-    in
-    List.any
-        (\needle -> String.contains needle lower)
-        [ "axlehol"
-        , "axleend"
-        , "axle.dat"
-        ]
-
-
-isPinHoleReference : String -> Bool
-isPinHoleReference file =
-    let
-        lower =
-            String.toLower file
-    in
-    List.any
-        (\needle -> String.contains needle lower)
-        [ "peghole"
-        , "beamhole"
-        , "connhole"
-        , "pinhole"
-        ]
-
-
+{-| The axle and pin holes of a part: from its connection table entry when it
+has one, else from its loaded geometry through the connection-primitive
+fallback (`Connectivity.extractPartConnectivity`), so axle bodies (`axle.dat`,
+`axleend*`) are never taken for holes.
+-}
 extractConnectors : PartCache -> String -> List Connector
 extractConnectors cache partFile =
-    let
-        fromCache =
-            extractConnectorsHelp cache 0 Mat4.identity partFile []
-    in
-    if List.isEmpty fromCache then
-        extractCatalogConnectors partFile
+    (Connectivity.extractPartConnectivity (cleanPartFile partFile ++ ".dat") (lookupPartLines cache)).connections
+        |> List.filterMap
+            (\c ->
+                case c.connType of
+                    Connectivity.TechnicPinFemale _ ->
+                        Just { kind = PinHole, localPosition = c.localPosition }
 
-    else
-        fromCache
+                    Connectivity.TechnicAxleFemale _ ->
+                        Just { kind = AxleHole, localPosition = c.localPosition }
 
-
-extractConnectorsHelp : PartCache -> Int -> Mat4.Mat4 -> String -> List Connector -> List Connector
-extractConnectorsHelp cache depth currentMat partFile acc =
-    if depth > 2 then
-        acc
-
-    else
-        case lookupPartLines cache partFile of
-            Just lines ->
-                List.foldl
-                    (\line currentAcc ->
-                        case line of
-                            SubFileRef subRef ->
-                                let
-                                    comb =
-                                        Mat4.mul currentMat subRef.transform
-
-                                    pos =
-                                        Mat4.transform comb (Vec3.vec3 0 0 0)
-                                in
-                                if isAxleHoleReference subRef.file then
-                                    { kind = AxleHole, localPosition = pos } :: currentAcc
-
-                                else if isPinHoleReference subRef.file then
-                                    { kind = PinHole, localPosition = pos } :: currentAcc
-
-                                else
-                                    extractConnectorsHelp cache (depth + 1) comb subRef.file currentAcc
-
-                            _ ->
-                                currentAcc
-                    )
-                    acc
-                    lines
-
-            Nothing ->
-                acc
-
-
-extractCatalogConnectors : String -> List Connector
-extractCatalogConnectors partFile =
-    case Connectivity.knownCatalogPart partFile of
-        Just pc ->
-            List.filterMap
-                (\c ->
-                    case c.connType of
-                        Connectivity.TechnicPinFemale _ ->
-                            Just { kind = PinHole, localPosition = c.localPosition }
-
-                        Connectivity.TechnicAxleFemale _ ->
-                            Just { kind = AxleHole, localPosition = c.localPosition }
-
-                        _ ->
-                            Nothing
-                )
-                pc.connections
-
-        Nothing ->
-            []
+                    _ ->
+                        Nothing
+            )
 
 
 lookupPartLines : PartCache -> String -> Maybe (List LDrawLine)

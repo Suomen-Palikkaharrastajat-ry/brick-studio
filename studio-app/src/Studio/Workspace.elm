@@ -58,6 +58,7 @@ import LDraw.Connectivity as Connectivity
         ( BoundingBox3D
         , CollisionMode(..)
         , ConnectionPoint
+        , PartConnectivity
         , SnapCandidate
         , SnapGuide(..)
         , WorldConnectionPoint
@@ -84,6 +85,7 @@ import Studio.Edit as Edit exposing (Axis(..), Command(..), History)
 import Studio.GearAlign as GearAlign
 import Studio.GearFeedback as GearFeedback
 import Studio.Gizmo as Gizmo exposing (ArcHandle, DragHandle(..), Handle)
+import Studio.Health as Health
 import Studio.Hints as Hints
 import Studio.Inspector as Inspector
 import Studio.KeyedText as KeyedText
@@ -212,6 +214,11 @@ type alias Model =
     , fineMove : Bool
     , clipboard : Maybe { items : List Edit.NewPart, pasteCount : Int }
     , language : Language
+
+    -- Each part name's connectivity, worked out when a drag starts
+    -- (`Connectivity.connectivityTable`), so drag events do not walk an
+    -- untabled part's geometry again (`dragConn`).
+    , dragConns : Dict String PartConnectivity
     }
 
 
@@ -430,6 +437,7 @@ init flags =
             , fineMove = False
             , clipboard = Nothing
             , language = Maybe.map I18n.fromString flags.language |> Maybe.withDefault I18n.defaultLanguage
+            , dragConns = Dict.empty
             }
 
         ( opened, openCmd ) =
@@ -1794,6 +1802,7 @@ updatePage msg model =
                             | document = docWithPart
                             , viewport = capturedViewport
                             , drag = Just drag
+                            , dragConns = dragConnsFor { armedModel | document = docWithPart }
                             , selection = Set.singleton newId
                             , inFlightRotationStep = 0
                             , snapRotationStep = 0
@@ -2314,12 +2323,8 @@ placeArmedPart part ( x, y ) model =
             conn =
                 Connectivity.extractPartConnectivity part.file resolveLines
 
-            rawBox =
-                List.head conn.boundingBoxes
-                    |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-
             box =
-                Connectivity.effectiveEnvelope rawBox conn.connections
+                Connectivity.restBox conn
 
             bottomExtent =
                 case model.viewport.instancedScene |> Maybe.andThen (\s -> Dict.get part.file s.parts) of
@@ -2382,29 +2387,22 @@ placeArmedPart part ( x, y ) model =
                     otherPlacements =
                         Document.placementsOf model.context.activeSubmodel model.document
 
-                    effectiveBoxOf placement =
-                        let
-                            pConn =
-                                Connectivity.extractPartConnectivity placement.part resolveLines
+                    -- Each part name worked out once for this drop.
+                    conns =
+                        Connectivity.connectivityTable resolveLines (List.map .part otherPlacements)
 
-                            pRawBox =
-                                List.head pConn.boundingBoxes
-                                    |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-                        in
-                        Connectivity.effectiveEnvelope pRawBox pConn.connections
+                    connOf placement =
+                        Connectivity.connectivityIn conns resolveLines placement.part
 
                     sceneBoxes =
-                        List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
-
-                    newPartBox =
-                        box
+                        List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
                     isValidSnap snap =
                         if model.collisionMode == Connectivity.CollisionOff then
                             True
 
                         else
-                            not (Connectivity.isSnapColliding 0.5 0 surfaceMatrix [ ( 0, surfaceMatrix, newPartBox ) ] sceneBoxes snap)
+                            not (Connectivity.isSnapColliding 0.5 0 surfaceMatrix (Connectivity.placementBoxes 0 surfaceMatrix conn) sceneBoxes snap)
 
                     targetWorldPoints =
                         otherPlacements
@@ -2412,7 +2410,7 @@ placeArmedPart part ( x, y ) model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            connOf targetP
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
@@ -3225,6 +3223,7 @@ handleEvent event ( model, cmds ) =
                     ( { pressModel
                         | viewport = Viewport.captureDrag model.viewport
                         , drag = Just drag
+                        , dragConns = dragConnsFor pressModel
                         , selection = Set.fromList drag.ids
                         , inFlightRotationStep = 0
                         , snapRotationStep = 0
@@ -3592,6 +3591,14 @@ currentHandles model =
 
 
 {-| The rotational arc handles for the current selection when the rotate tool is active.
+
+A single arc about a joint's axis replaces the X/Y/Z arcs when the selection is
+held to the rest of the model by a hinge or turntable (`Joint.detectJointsAcross`:
+only joints with exactly one side selected, so selecting both halves gives the
+free arcs) and every such joint turns about the same line. Plain Technic pin
+joints never give a joint arc: a pinned part usually sits on several pins, so
+its free arcs stay.
+
 -}
 currentArcHandles : Model -> List ArcHandle
 currentArcHandles model =
@@ -3610,20 +3617,6 @@ currentArcHandles model =
 
             Nothing ->
                 let
-                    activePlacements =
-                        Document.placementsOf model.context.activeSubmodel model.document
-
-                    joints =
-                        Joint.detectJoints activePlacements
-
-                    selectedJoints =
-                        List.filter
-                            (\j ->
-                                Set.member j.parentPlacementId model.selection
-                                    || Set.member j.childPlacementId model.selection
-                            )
-                            joints
-
                     accum =
                         case List.reverse model.context.path of
                             head :: _ ->
@@ -3632,33 +3625,72 @@ currentArcHandles model =
                             [] ->
                                 Mat4.identity
                 in
-                case selectedJoints of
-                    firstJoint :: _ ->
-                        case firstJoint.jointType of
-                            Joint.RevoluteJoint rev ->
-                                case
-                                    Gizmo.jointArcHandleWithFrame
-                                        accum
-                                        model.viewport.camera
-                                        model.viewport.width
-                                        model.viewport.height
-                                        firstJoint.pivotWorld
-                                        rev.axis
-                                of
-                                    Just handle ->
-                                        [ handle ]
+                case jointArc model of
+                    Just ( pivot, axis ) ->
+                        case
+                            Gizmo.jointArcHandleWithFrame
+                                accum
+                                model.viewport.camera
+                                model.viewport.width
+                                model.viewport.height
+                                pivot
+                                axis
+                        of
+                            Just handle ->
+                                [ handle ]
 
-                                    Nothing ->
-                                        defaultArcHandles model
-
-                            _ ->
+                            Nothing ->
                                 defaultArcHandles model
 
-                    [] ->
+                    Nothing ->
                         defaultArcHandles model
 
     else
         []
+
+
+{-| The pivot and axis of the one hinge-like joint line that holds the
+selection to the rest of the active submodel (see `currentArcHandles`).
+-}
+jointArc : Model -> Maybe ( Vec3.Vec3, Vec3.Vec3 )
+jointArc model =
+    let
+        revolute joint =
+            case joint.jointType of
+                Joint.RevoluteJoint rev ->
+                    Just ( joint.pivotWorld, rev.axis )
+
+                _ ->
+                    Nothing
+
+        joints =
+            Joint.detectJointsAcross model.selection
+                (Document.placementsOf model.context.activeSubmodel model.document)
+                |> List.filter (not << .pinOnly)
+
+        sameLine ( pivot, axis ) ( otherPivot, otherAxis ) =
+            let
+                offset =
+                    Vec3.sub otherPivot pivot
+
+                along =
+                    Vec3.dot offset axis
+            in
+            abs (Vec3.dot axis otherAxis)
+                > 0.99
+                && Vec3.length (Vec3.sub offset (Vec3.scale along axis))
+                < 1.0
+    in
+    case List.map revolute joints of
+        (Just first) :: rest ->
+            if List.all (Maybe.map (sameLine first) >> Maybe.withDefault False) rest then
+                Just first
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
 
 
 defaultArcHandles : Model -> List ArcHandle
@@ -4046,7 +4078,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                             Nothing
 
                 leadConn =
-                    Connectivity.extractPartConnectivity leadP.part resolveLines
+                    dragConn model leadP.part
 
                 accum =
                     case List.reverse model.context.path of
@@ -4057,7 +4089,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                             Mat4.identity
 
                 placementBox p =
-                    DragPlane.worldBox (Mat4.mul accum p.matrix) (partLocalBox resolveLines p.part model)
+                    DragPlane.worldBox (Mat4.mul accum p.matrix) (partLocalBoxWith (dragConn model) p.part model)
 
                 footprint =
                     originalPlacements
@@ -4182,26 +4214,18 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                 ( gizmoMovedDoc, _ ) =
                     Edit.apply (SetMatrix draggedSurfaceUpdates) baseDoc
 
-                effectiveBoxOf placement =
-                    let
-                        pConn =
-                            Connectivity.extractPartConnectivity placement.part resolveLines
-
-                        rawBox =
-                            List.head pConn.boundingBoxes
-                                |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-                    in
-                    Connectivity.effectiveEnvelope rawBox pConn.connections
+                connOf placement =
+                    dragConn model placement.part
 
                 otherPlacements =
                     Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
                         |> List.filter (\p -> not (List.member p.id drag.ids))
 
                 sceneBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
                 draggedOrigBoxes =
-                    List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) originalPlacements
+                    List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) originalPlacements
 
                 isValidSnap snap =
                     if model.collisionMode == Connectivity.CollisionOff then
@@ -4217,7 +4241,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
             if model.altHeld || model.snapDistance <= 0 then
                 let
                     draggedBoxes =
-                        List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) currentDraggedPlacements
+                        List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) currentDraggedPlacements
 
                     collidingPairs =
                         Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4249,7 +4273,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            dragConn model targetP.part
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
@@ -4302,7 +4326,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     Nothing ->
                         let
                             draggedBoxes =
-                                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) currentDraggedPlacements
+                                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) currentDraggedPlacements
 
                             collidingPairs =
                                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4334,22 +4358,47 @@ movePlaneDrag initialDrag grab ( x, y ) model =
 else its connectivity envelope, else a 1×1 brick.
 -}
 partLocalBox : (String -> Maybe (List LDrawLine)) -> String -> Model -> DragPlane.Box
-partLocalBox resolveLines part model =
+partLocalBox resolveLines =
+    partLocalBoxWith (\name -> Connectivity.extractPartConnectivity name resolveLines)
+
+
+{-| `partLocalBox` with the connectivity looked up by `connOf` (a drag's `dragConn`).
+-}
+partLocalBoxWith : (String -> PartConnectivity) -> String -> Model -> DragPlane.Box
+partLocalBoxWith connOf part model =
     case model.viewport.instancedScene |> Maybe.andThen (\scene -> Dict.get part scene.parts) of
         Just mesh ->
             { min = mesh.boundsMin, max = mesh.boundsMax }
 
         Nothing ->
-            let
-                conn =
-                    Connectivity.extractPartConnectivity part resolveLines
-            in
-            case conn.boundingBoxes of
-                box :: _ ->
-                    Connectivity.effectiveEnvelope box conn.connections
+            Connectivity.restBox (connOf part)
 
-                [] ->
-                    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
+
+{-| A part's lines from the viewport's part cache, if loaded.
+-}
+loadedLines : Model -> String -> Maybe (List LDrawLine)
+loadedLines model name =
+    case Dict.get name model.viewport.partCache of
+        Just (Resolve.Loaded lines) ->
+            Just lines
+
+        _ ->
+            Nothing
+
+
+{-| The connectivity of every part name in the active submodel, for `dragConns`.
+-}
+dragConnsFor : Model -> Dict String PartConnectivity
+dragConnsFor model =
+    Connectivity.connectivityTable (loadedLines model)
+        (List.map .part (Document.placementsOf model.context.activeSubmodel model.document))
+
+
+{-| A part's connectivity during a drag: from `dragConns`, else worked out now.
+-}
+dragConn : Model -> String -> PartConnectivity
+dragConn model =
+    Connectivity.connectivityIn model.dragConns (loadedLines model)
 
 
 {-| Move the dragged parts by `delta` (document space) from where the drag
@@ -4386,23 +4435,15 @@ applyDragDelta drag amount point delta model =
                 _ ->
                     Nothing
 
-        effectiveBoxOf placement =
-            let
-                conn =
-                    Connectivity.extractPartConnectivity placement.part resolveLines
-
-                rawBox =
-                    List.head conn.boundingBoxes
-                        |> Maybe.withDefault { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
-            in
-            Connectivity.effectiveEnvelope rawBox conn.connections
+        connOf placement =
+            dragConn model placement.part
 
         otherPlacements =
             Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
                 |> List.filter (\p -> not (List.member p.id drag.ids))
 
         sceneBoxes =
-            List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) otherPlacements
+            List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
 
         draggedPlacements =
             drag.ids
@@ -4413,12 +4454,12 @@ applyDragDelta drag amount point delta model =
                 |> List.filterMap (\id -> Document.getPlacement id drag.original)
 
         draggedOrigBoxes =
-            List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) originalPlacements
+            List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) originalPlacements
     in
     if model.altHeld || model.snapDistance <= 0 then
         let
             draggedBoxes =
-                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) draggedPlacements
+                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) draggedPlacements
 
             collidingPairs =
                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4456,13 +4497,13 @@ applyDragDelta drag amount point delta model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            dragConn model targetP.part
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
 
                     leadConn =
-                        Connectivity.extractPartConnectivity leadPlacement.part resolveLines
+                        dragConn model leadPlacement.part
 
                     isValidSnap snap =
                         if model.collisionMode == Connectivity.CollisionOff then
@@ -4519,7 +4560,7 @@ applyDragDelta drag amount point delta model =
                     Nothing ->
                         let
                             draggedBoxes =
-                                List.map (\p -> ( p.id, p.matrix, effectiveBoxOf p )) draggedPlacements
+                                List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) draggedPlacements
 
                             collidingPairs =
                                 Connectivity.checkCollisions 0.5 draggedBoxes sceneBoxes
@@ -4632,11 +4673,14 @@ turnCommand model ids turned =
             Group (turned :: moves)
 
 
-{-| The move that puts the first studded part of `ids` back on the stud lattice
+{-| The move that puts the first stud-ruled part of `ids` back on the stud lattice
 in `document`, applied to the whole selection so a group moves rigidly (the same
 rule as `Studio.Core`'s `restudDelta`). It is worked out in world space and
 expressed in the active submodel's frame. Nothing in fine mode or at move step 1
-(free placement), or when no id is studded or already on the lattice.
+(free placement), when no id is stud-ruled (`Connectivity.isStudRuled`: studs
+or anti-studs, upright) or already on the lattice, and when a part of `ids` is
+Technic-joined to a part outside them (`Health.isTechnicJoined`: a pin or axle
+holds it there).
 -}
 latticeMovesFor : Model -> Document -> List Int -> List Command
 latticeMovesFor model document ids =
@@ -4661,22 +4705,43 @@ latticeMovesFor model document ids =
                     _ ->
                         Nothing
 
-            studded =
+            placements =
+                Document.placementsOf model.context.activeSubmodel document
+
+            conns =
+                Connectivity.connectivityTable resolveLines (List.map .part placements)
+
+            withConn p =
+                ( p, Connectivity.connectivityIn conns resolveLines p.part )
+
+            selected =
                 ids
                     |> List.filterMap (\id -> Document.getPlacement id document)
-                    |> List.filterMap
-                        (\p ->
-                            let
-                                conn =
-                                    Connectivity.extractPartConnectivity p.part resolveLines
-                            in
-                            if Connectivity.isStudded conn then
-                                Just ( conn, p )
+                    |> List.map withConn
 
-                            else
-                                Nothing
-                        )
-                    |> List.head
+            others =
+                placements
+                    |> List.filter (\p -> not (List.member p.id ids))
+                    |> List.map withConn
+
+            -- Joints are judged in the submodel's own frame, where all of
+            -- them sit; only the lattice needs world space.
+            technicHeld =
+                List.any
+                    (\( p, conn ) ->
+                        List.any (\( o, oConn ) -> Health.isTechnicJoined ( conn, p.matrix ) ( oConn, o.matrix )) others
+                    )
+                    selected
+
+            studded =
+                if technicHeld then
+                    Nothing
+
+                else
+                    selected
+                        |> List.filter (\( p, conn ) -> Connectivity.isStudRuled conn (Mat4.mul accum p.matrix))
+                        |> List.head
+                        |> Maybe.map (\( p, conn ) -> ( conn, p ))
         in
         case ( studded, Mat4.inverse accum ) of
             ( Just ( conn, p ), Just inv ) ->

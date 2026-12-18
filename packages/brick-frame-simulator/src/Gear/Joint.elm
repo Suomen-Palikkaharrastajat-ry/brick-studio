@@ -6,6 +6,7 @@ module Gear.Joint exposing
     , alignLinkageCoupler
     , defaultSnapAngle
     , detectJoints
+    , detectJointsAcross
     , detectJointsBetween
     , hingeAxis
     , isBallSocketPart
@@ -18,15 +19,23 @@ module Gear.Joint exposing
 
 {-| Mechanical joint and hinge detection, pivot transforms, and linkage alignment.
 
-Detects rotational degrees of freedom along hinge, pin, turntable, and ball-and-socket
-connection axes. Provides analytical linkage solvers for closing 1-DOF kinematic loops.
+Joints come from the parts' connection points (`LDraw.Connectivity`): two
+placements form a joint where a hinge, turntable or ball point of one is mated
+with the matching half of the other (`Connectivity.rotationalJoint`), or where a
+Technic pin point coincides with a pin hole point. The pivot is the shared point
+and the axis its world normal, so hinges turning about any local axis (X for
+3937 / 3938, Y for the 2429 / 2430 swivel, Z for finger and click hinge plates)
+are found wherever their halves sit. Provides analytical linkage solvers for
+closing 1-DOF kinematic loops.
 
 -}
 
 import Dict exposing (Dict)
+import LDraw.Connectivity as Connectivity exposing (BallSize, ConnectionPoint, ConnectionType(..), HingeStyle(..), RotationalJoint(..), WorldConnectionPoint)
 import LDraw.Document exposing (Placement)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
+import Set exposing (Set)
 
 
 {-| The kinematic degree of freedom and constraints of a physical joint.
@@ -37,7 +46,10 @@ type JointType
     | SphericalJoint { coneLimit : Float }
 
 
-{-| A detected mechanical joint between two placements in a model.
+{-| A detected mechanical joint between two placements in a model. `pinOnly`
+is True for a plain Technic pin in a pin hole (no hinge, turntable or ball
+between the two): a pinned part usually has more than one such joint, so the
+studio's rotate tool does not offer it as the part's single joint arc.
 -}
 type alias MechanicalJoint =
     { id : Int
@@ -46,227 +58,143 @@ type alias MechanicalJoint =
     , pivotWorld : Vec3
     , jointType : JointType
     , currentAngle : Float
+    , pinOnly : Bool
     }
 
 
-{-| Normalise part file names for robust comparison.
+{-| The connection points of a part (by file name; moved names follow their
+alias) that can form a joint: hinge, turntable and ball halves, pins and pin holes.
 -}
-normalisePart : String -> String
-normalisePart name =
-    let
-        lower =
-            name
-                |> String.trim
-                |> String.toLower
-                |> String.replace "\\" "/"
+jointPoints : String -> List ConnectionPoint
+jointPoints name =
+    case Connectivity.knownCatalogPart name of
+        Just conn ->
+            List.filter (\p -> Connectivity.isRotational p.connType || isPinType p.connType) conn.connections
 
-        withoutDir =
-            case String.indices "/" lower of
-                [] ->
-                    lower
-
-                indices ->
-                    case List.reverse indices of
-                        lastSlash :: _ ->
-                            String.dropLeft (lastSlash + 1) lower
-
-                        [] ->
-                            lower
-    in
-    if withoutDir /= "" && not (String.endsWith ".dat" withoutDir) then
-        withoutDir ++ ".dat"
-
-    else
-        withoutDir
+        Nothing ->
+            []
 
 
-{-| Whether a part name represents a turntable component.
+isPinType : ConnectionType -> Bool
+isPinType connType =
+    case connType of
+        TechnicPinMale _ ->
+            True
+
+        TechnicPinFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+hasPoint : (ConnectionType -> Bool) -> String -> Bool
+hasPoint predicate name =
+    case Connectivity.knownCatalogPart name of
+        Just conn ->
+            List.any (.connType >> predicate) conn.connections
+
+        Nothing ->
+            False
+
+
+{-| Whether a part has a turntable half (`TurntableTop` / `TurntableBase`).
 -}
 isTurntablePart : String -> Bool
-isTurntablePart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "4014.dat"
-        , "4016.dat"
-        , "61485.dat"
-        , "18938.dat"
-        , "3680.dat"
-        , "3679.dat"
-        , "99009.dat"
-        , "99010.dat"
-        , "4014"
-        , "4016"
-        , "61485"
-        , "18938"
-        , "3680"
-        , "3679"
-        , "99009"
-        , "99010"
-        ]
+isTurntablePart =
+    hasPoint
+        (\t ->
+            case t of
+                TurntableTop _ ->
+                    True
+
+                TurntableBase _ ->
+                    True
+
+                _ ->
+                    False
+        )
 
 
-{-| Whether a part name represents a hinge base or finger.
+{-| Whether a part has a hinge half (`HingeMale` / `HingeFemale`).
 -}
 isHingePart : String -> Bool
-isHingePart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "3937.dat"
-        , "3938.dat"
-        , "44301.dat"
-        , "44302.dat"
-        , "2429.dat"
-        , "2430.dat"
-        , "4275.dat"
-        , "4276.dat"
-        , "4315.dat"
-        , "44568.dat"
-        , "44570.dat"
-        , "3937"
-        , "3938"
-        , "44301"
-        , "44302"
-        , "2429"
-        , "2430"
-        , "4275"
-        , "4276"
-        , "4315"
-        , "44568"
-        , "44570"
-        ]
+isHingePart =
+    hasPoint (\t -> hingeStyleOf t /= Nothing)
 
 
-{-| Whether a part represents a Technic pin or pinhole joint primitive.
+{-| Whether a part has a Technic pin or pin hole.
 -}
 isPinPart : String -> Bool
-isPinPart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "pin.dat"
-        , "pinhole.dat"
-        , "2780.dat"
-        , "3673.dat"
-        , "3749.dat"
-        , "4274.dat"
-        , "11214.dat"
-        , "15100.dat"
-        , "4459.dat"
-        , "6558.dat"
-        , "32054.dat"
-        , "32556.dat"
-        , "pin"
-        , "pinhole"
-        , "2780"
-        , "3673"
-        , "3749"
-        , "4274"
-        , "11214"
-        , "15100"
-        , "4459"
-        , "6558"
-        , "32054"
-        , "32556"
-        ]
+isPinPart =
+    hasPoint isPinType
 
 
-{-| Whether a part represents a ball-and-socket joint primitive.
+{-| Whether a part has a ball or a ball socket.
 -}
 isBallSocketPart : String -> Bool
-isBallSocketPart name =
-    let
-        p =
-            normalisePart name
-    in
-    List.member p
-        [ "towball.dat"
-        , "socket.dat"
-        , "2736.dat"
-        , "32235.dat"
-        , "6628.dat"
-        , "53585.dat"
-        , "60176.dat"
-        , "15459.dat"
-        , "92013.dat"
-        , "towball"
-        , "socket"
-        , "2736"
-        , "32235"
-        , "6628"
-        , "53585"
-        , "60176"
-        , "15459"
-        , "92013"
-        ]
+isBallSocketPart =
+    hasPoint
+        (\t ->
+            case t of
+                BallMale _ ->
+                    True
+
+                BallSocketFemale _ ->
+                    True
+
+                _ ->
+                    False
+        )
 
 
-{-| Extract placement origin from its matrix.
--}
-placementPosition : Placement -> Vec3
-placementPosition p =
-    Mat4.transform p.matrix (vec3 0 0 0)
+hingeStyleOf : ConnectionType -> Maybe HingeStyle
+hingeStyleOf connType =
+    case connType of
+        HingeMale style ->
+            Just style
+
+        HingeFemale style ->
+            Just style
+
+        _ ->
+            Nothing
 
 
-{-| Compute the world-space unit rotation axis for a placement.
+{-| The world-space unit rotation axis of a placement's first joint point
+(hinge, turntable, ball or pin), or world Y when it has none.
 -}
 hingeAxis : Placement -> Vec3
 hingeAxis placement =
     let
-        part =
-            normalisePart placement.part
+        rotationalFirst =
+            jointPoints placement.part
+                |> List.sortBy
+                    (\p ->
+                        if Connectivity.isRotational p.connType then
+                            0
 
-        localAxis =
-            if isTurntablePart part then
-                -- Turntable rotates around local Y (normal to disc)
-                vec3 0 1 0
-
-            else if isHingePart part then
-                -- Standard hinge bricks rotate around local X (barrel direction)
-                vec3 1 0 0
-
-            else
-                -- Technic pins rotate around local Z
-                vec3 0 0 1
-
-        origin =
-            Mat4.transform placement.matrix (vec3 0 0 0)
-
-        axisTip =
-            Mat4.transform placement.matrix localAxis
-
-        delta =
-            Vec3.sub axisTip origin
-
-        len =
-            Vec3.length delta
+                        else
+                            1
+                    )
     in
-    if len < 0.0001 then
-        vec3 0 1 0
+    case rotationalFirst of
+        p :: _ ->
+            Connectivity.transformDirection placement.matrix p.normal
 
-    else
-        Vec3.scale (1 / len) delta
+        [] ->
+            vec3 0 1 0
 
 
-{-| Default angle snapping step in radians.
+{-| Default angle snapping step in radians: 22.5° for click hinges (they click
+in 22.5° steps), 15° otherwise. Finger and brick hinges, swivels, turntables,
+balls and pins turn freely, so they get the finer general step; before the
+connection-point rewrite every hinge used 22.5°, which matched only the
+click hinges.
 -}
 defaultSnapAngle : String -> Float
 defaultSnapAngle partName =
-    let
-        p =
-            normalisePart partName
-    in
-    if isTurntablePart p then
-        degrees 15
-
-    else if isHingePart p then
+    if hasPoint (\t -> hingeStyleOf t == Just ClickHinge) partName then
         degrees 22.5
 
     else
@@ -304,149 +232,146 @@ pivotTransform pivot axis radians =
         (Mat4.makeTranslate (Vec3.negate pivot))
 
 
-{-| Detect if two placements form a valid mechanical joint.
+{-| Detect if two placements form a mechanical joint: mated hinge, turntable or
+ball halves (see the module doc), else a pin seated in a pin hole (coinciding
+points, parallel axes). `parentPlacementId` is the first placement's.
 -}
 detectJointsBetween : Placement -> Placement -> Maybe MechanicalJoint
 detectJointsBetween p1 p2 =
+    jointBetween ( p1, worldJointPoints jointPoints p1 ) ( p2, worldJointPoints jointPoints p2 )
+
+
+worldJointPoints : (String -> List ConnectionPoint) -> Placement -> List WorldConnectionPoint
+worldJointPoints pointsOf placement =
+    List.map (Connectivity.transformPoint placement.matrix placement.id) (pointsOf placement.part)
+
+
+{-| `jointPoints` looked up once per distinct part name of `placements`.
+-}
+jointPointsTable : List Placement -> String -> List ConnectionPoint
+jointPointsTable placements =
     let
-        pos1 =
-            placementPosition p1
+        table : Dict String (List ConnectionPoint)
+        table =
+            List.foldl
+                (\p acc ->
+                    if Dict.member p.part acc then
+                        acc
 
-        pos2 =
-            placementPosition p2
-
-        dist =
-            Vec3.distance pos1 pos2
-
-        name1 =
-            normalisePart p1.part
-
-        name2 =
-            normalisePart p2.part
-
-        axis1 =
-            hingeAxis p1
-
-        axis2 =
-            hingeAxis p2
-
-        axesParallel =
-            abs (Vec3.dot axis1 axis2) >= 0.9
+                    else
+                        Dict.insert p.part (jointPoints p.part) acc
+                )
+                Dict.empty
+                placements
     in
-    if isTurntablePair name1 name2 && dist <= 26.0 then
-        let
-            pivot =
-                Vec3.scale 0.5 (Vec3.add pos1 pos2)
-        in
-        Just
+    \name -> Dict.get name table |> Maybe.withDefault []
+
+
+{-| Each placement with its world joint points; parts without any are skipped.
+-}
+withJointPoints : (String -> List ConnectionPoint) -> List Placement -> List ( Placement, List WorldConnectionPoint )
+withJointPoints pointsOf placements =
+    placements
+        |> List.filter (\p -> not (List.isEmpty (pointsOf p.part)))
+        |> List.map (\p -> ( p, worldJointPoints pointsOf p ))
+
+
+jointBetween : ( Placement, List WorldConnectionPoint ) -> ( Placement, List WorldConnectionPoint ) -> Maybe MechanicalJoint
+jointBetween ( p1, points1 ) ( p2, points2 ) =
+    let
+        pairs =
+            List.concatMap (\a -> List.map (\b -> ( a, b )) points2) points1
+
+        rotational =
+            pairs
+                |> List.filterMap
+                    (\( a, b ) ->
+                        Connectivity.rotationalJoint a b
+                            |> Maybe.map (\kind -> ( a, jointTypeOf kind a.worldNormal ))
+                    )
+                |> List.head
+
+        pinned =
+            pairs
+                |> List.filter (\( a, b ) -> pinSeated a b)
+                |> List.head
+                |> Maybe.map (\( a, _ ) -> ( a, RevoluteJoint { axis = a.worldNormal, limits = Nothing } ))
+
+        make pinOnly ( point, jointType ) =
             { id = 0
             , parentPlacementId = p1.id
             , childPlacementId = p2.id
-            , pivotWorld = pivot
-            , jointType = RevoluteJoint { axis = axis1, limits = Nothing }
+            , pivotWorld = point.worldPosition
+            , jointType = jointType
             , currentAngle = 0.0
+            , pinOnly = pinOnly
             }
-
-    else if isHingePair name1 name2 && dist <= 32.0 && axesParallel then
-        let
-            pivot =
-                Vec3.scale 0.5 (Vec3.add pos1 pos2)
-        in
-        Just
-            { id = 0
-            , parentPlacementId = p1.id
-            , childPlacementId = p2.id
-            , pivotWorld = pivot
-            , jointType = RevoluteJoint { axis = axis1, limits = Just ( -pi / 2, pi / 2 ) }
-            , currentAngle = 0.0
-            }
-
-    else if isBallSocketPair name1 name2 && dist <= 16.0 then
-        Just
-            { id = 0
-            , parentPlacementId = p1.id
-            , childPlacementId = p2.id
-            , pivotWorld = pos1
-            , jointType = SphericalJoint { coneLimit = pi / 4 }
-            , currentAngle = 0.0
-            }
-
-    else if isPinPair name1 name2 && dist <= 28.0 && axesParallel then
-        let
-            pivot =
-                Vec3.scale 0.5 (Vec3.add pos1 pos2)
-        in
-        Just
-            { id = 0
-            , parentPlacementId = p1.id
-            , childPlacementId = p2.id
-            , pivotWorld = pivot
-            , jointType = RevoluteJoint { axis = axis1, limits = Nothing }
-            , currentAngle = 0.0
-            }
-
-    else
-        Nothing
-
-
-isTurntablePair : String -> String -> Bool
-isTurntablePair a b =
-    let
-        matches ( x, y ) =
-            (a == x && b == y) || (a == y && b == x)
     in
-    List.any matches
-        [ ( "4014.dat", "4016.dat" )
-        , ( "4014", "4016" )
-        , ( "61485.dat", "18938.dat" )
-        , ( "61485", "18938" )
-        , ( "3680.dat", "3679.dat" )
-        , ( "3680", "3679" )
-        , ( "99009.dat", "99010.dat" )
-        , ( "99009", "99010" )
-        ]
+    case rotational of
+        Just found ->
+            Just (make False found)
+
+        Nothing ->
+            Maybe.map (make True) pinned
 
 
-isHingePair : String -> String -> Bool
-isHingePair a b =
+jointTypeOf : RotationalJoint -> Vec3 -> JointType
+jointTypeOf kind axis =
+    case kind of
+        HingeJoint style ->
+            RevoluteJoint { axis = axis, limits = hingeLimits style }
+
+        TurntableJoint _ ->
+            RevoluteJoint { axis = axis, limits = Nothing }
+
+        BallJoint size ->
+            SphericalJoint { coneLimit = ballCone size }
+
+
+{-| Click and finger hinge plates turn all the way round (their halves are flat
+plates); a hinge brick's top stops at a quarter turn each way; a swivel turns
+freely.
+-}
+hingeLimits : HingeStyle -> Maybe ( Float, Float )
+hingeLimits style =
+    case style of
+        ClickHinge ->
+            Just ( -pi, pi )
+
+        FingerHinge ->
+            Just ( -pi, pi )
+
+        BrickHinge ->
+            Just ( -pi / 2, pi / 2 )
+
+        SwivelHinge ->
+            Nothing
+
+
+ballCone : BallSize -> Float
+ballCone _ =
+    pi / 4
+
+
+pinSeated : WorldConnectionPoint -> WorldConnectionPoint -> Bool
+pinSeated a b =
     let
-        matches ( x, y ) =
-            (a == x && b == y) || (a == y && b == x)
+        pinAndHole =
+            case ( a.connType, b.connType ) of
+                ( TechnicPinMale _, TechnicPinFemale _ ) ->
+                    True
+
+                ( TechnicPinFemale _, TechnicPinMale _ ) ->
+                    True
+
+                _ ->
+                    False
     in
-    List.any matches
-        [ ( "3937.dat", "3938.dat" )
-        , ( "3937", "3938" )
-        , ( "44301.dat", "44302.dat" )
-        , ( "44301", "44302" )
-        , ( "2429.dat", "2430.dat" )
-        , ( "2429", "2430" )
-        , ( "4275.dat", "4276.dat" )
-        , ( "4275", "4276" )
-        , ( "4315.dat", "4276.dat" )
-        , ( "44568.dat", "44570.dat" )
-        ]
-
-
-isBallSocketPair : String -> String -> Bool
-isBallSocketPair a b =
-    let
-        matches ( x, y ) =
-            (a == x && b == y) || (a == y && b == x)
-    in
-    List.any matches
-        [ ( "towball.dat", "socket.dat" )
-        , ( "towball", "socket" )
-        , ( "2736.dat", "32235.dat" )
-        , ( "2736", "32235" )
-        , ( "2736.dat", "6628.dat" )
-        , ( "53585.dat", "60176.dat" )
-        , ( "15459.dat", "92013.dat" )
-        ]
-
-
-isPinPair : String -> String -> Bool
-isPinPair a b =
-    (isPinPart a && isPinPart b) || (a == "pin.dat" && b == "pinhole.dat") || (a == "pinhole.dat" && b == "pin.dat")
+    pinAndHole
+        && Vec3.distance a.worldPosition b.worldPosition
+        <= 1.0
+        && abs (Vec3.dot a.worldNormal b.worldNormal)
+        > 0.9
 
 
 {-| Detect all mechanical joints between placements.
@@ -454,25 +379,57 @@ isPinPair a b =
 detectJoints : List Placement -> List MechanicalJoint
 detectJoints placements =
     let
-        indexed =
-            List.indexedMap Tuple.pair placements
+        withPoints =
+            withJointPoints (jointPointsTable placements) placements
+                |> List.indexedMap Tuple.pair
 
         pairs =
             List.concatMap
-                (\( i, p1 ) ->
+                (\( i, a ) ->
                     List.filterMap
-                        (\( j, p2 ) ->
+                        (\( j, b ) ->
                             if i < j then
-                                detectJointsBetween p1 p2
+                                jointBetween a b
 
                             else
                                 Nothing
                         )
-                        indexed
+                        withPoints
                 )
-                indexed
+                withPoints
     in
     List.indexedMap (\idx joint -> { joint | id = idx }) pairs
+
+
+{-| The joints between a placement whose id is in `ids` and one whose id is
+not: what holds a selection to the rest of the model. Only those pairs are
+compared (selected × rest, not every pair), and each part's joint points are
+looked up once per name, so the rotate tool can ask on every frame. The parent
+is the placement in `ids`; ids number the joints in order.
+-}
+detectJointsAcross : Set Int -> List Placement -> List MechanicalJoint
+detectJointsAcross ids placements =
+    let
+        ( inside, outside ) =
+            List.partition (\p -> Set.member p.id ids) placements
+
+        pointsOf =
+            jointPointsTable placements
+
+        insidePoints =
+            withJointPoints pointsOf inside
+    in
+    if List.isEmpty insidePoints then
+        []
+
+    else
+        let
+            outsidePoints =
+                withJointPoints pointsOf outside
+        in
+        insidePoints
+            |> List.concatMap (\a -> List.filterMap (jointBetween a) outsidePoints)
+            |> List.indexedMap (\idx joint -> { joint | id = idx })
 
 
 {-| Compute the exact angle in radians to rotate around `(pivot, axis)` to bring

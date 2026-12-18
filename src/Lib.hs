@@ -1,5 +1,6 @@
 module Lib (Finish (..), LDrawColor (..), parseLdConfig, generateColorDataModule, generateElmModule) where
 
+import Control.Monad (when)
 import Data.Bifunctor (second)
 import Data.Maybe (mapMaybe)
 import Data.Set (Set)
@@ -147,6 +148,7 @@ knownGears =
     , gear "10928.dat" 8 10.0 "SpurGear" "AxisZ" True True [axle 0 0]
     , gear "11955.dat" 8 10.0 "SpurGear" "AxisZ" True True [axle 0 0]
     , gear "4019.dat" 16 20.0 "SpurGear" "AxisZ" True True [axle 0 0]
+    , gear "94925.dat" 16 20.0 "SpurGear" "AxisZ" True True [axle 0 0]
     , gear "3648.dat" 24 30.0 "SpurGear" "AxisZ" True True (axle 0 0 : pinHoles24)
     , gear "3648b.dat" 24 30.0 "SpurGear" "AxisZ" True True (axle 0 0 : pinHoles24)
     , gear "3649.dat" 40 50.0 "SpurGear" "AxisZ" True True (axle 0 0 : axleHoles40 ++ pinHoles40)
@@ -157,16 +159,24 @@ knownGears =
     , gear "32198a.dat" 20 25.0 "BevelGear" "AxisZ" True True [axle 0 0]
     , gear "32269.dat" 20 25.0 "DoubleBevelGear" "AxisZ" True True [axle 0 0]
     , gear "32270.dat" 12 15.0 "DoubleBevelGear" "AxisZ" True True [axle 0 0]
+    , gear "32498.dat" 36 45.0 "DoubleBevelGear" "AxisZ" True True [axle 0 0, axle 0 20, axle 0 (-20), pin 20 0, pin (-20) 0]
+    , -- Knob wheel: four knobs at radius 22; meshes only with another knob
+      -- wheel on a crossing axle (Gear.Detect.crossRequirement).
+      gear "32072.dat" 4 22.0 "KnobWheel" "AxisZ" True True [axle 0 0]
     , gear "4143.dat" 14 17.5 "BevelGear" "AxisZ" True True [axle 0 0]
     , gear "6589.dat" 12 15.0 "BevelGear" "AxisZ" True True [axle 0 0]
     , gear "3650.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
     , gear "3650b.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
     , gear "3650c.dat" 24 30.0 "CrownGear" "AxisZ" True True [axle 0 0]
-    , gear "18938.dat" 60 75.0 "TurntableGear" "AxisY" True True (turntableOffsets 40 0)
+    , -- Turntables list no holes: `holes` are holes along the gear axis, and
+      -- the turntables' pin holes run across it (18938: along X at
+      -- (+-40, -20, {-20, 0, 20}); 99009 / 99010: along Z at (+-20, +-20, 0)).
+      -- Their pins and axles come from the connection table (LDraw.Connectivity).
+      gear "18938.dat" 60 75.0 "TurntableGear" "AxisY" True True []
     , -- 99009 is the stationary turntable base. It is recognized as a gear
       -- feature for catalog completeness and connectivity, but is not a motor.
-      gear "99009.dat" 28 35.0 "TurntableGear" "AxisY" False False (turntableOffsets 20 0)
-    , gear "99010.dat" 28 35.0 "TurntableGear" "AxisY" True True (turntableOffsets 20 (-10))
+      gear "99009.dat" 28 35.0 "TurntableGear" "AxisY" False False []
+    , gear "99010.dat" 28 35.0 "TurntableGear" "AxisY" True True []
     ]
   where
     gear = GearSpec
@@ -175,7 +185,6 @@ knownGears =
     pinHoles24 = map (uncurry pin) [(10, 10), (-10, 10), (-10, -10), (10, -10)]
     axleHoles40 = map (uncurry axle) [(0, 20), (0, -20), (20, 0), (-20, 0)]
     pinHoles40 = map (uncurry pin) [(10, 10), (-10, 10), (-10, -10), (10, -10), (10, 30), (-10, 30), (10, -30), (-10, -30), (30, 10), (-30, 10), (30, -10), (-30, -10)]
-    turntableOffsets x y = map (uncurry pin) [(x, y), (-x, y)]
 
 knownExampleModels :: [(Text, Text)]
 knownExampleModels =
@@ -189,6 +198,9 @@ knownExampleModels =
 generateElmModule :: IO Text
 generateElmModule = do
     embeddedParts <- collectEmbeddedParts
+    -- Without an LDraw library the embedded parts would silently come out empty.
+    when (null embeddedParts) $
+        fail ("generator: no embedded parts under any of " <> show ldrawRoots <> "; check out brick-catalog beside this repo and sync it")
     ldrawColors <- parseLdConfig ldConfigPath
     let lodParts = map (second simplifyPartText) embeddedParts
     pure $
@@ -426,24 +438,25 @@ collectEmbeddedParts =
                     let deps = extractSubfileRefs content
                      in go nextVisited (deps ++ rest) ((name, content) : acc)
 
+{- | The LDraw library roots searched for embedded parts, in order: a local
+@ldraw/@ copy, the legacy viewer copy, then the sibling brick-catalog
+checkout's @raw/@ (all a fresh workspace has).
+-}
+ldrawRoots :: [FilePath]
+ldrawRoots =
+    [ "ldraw"
+    , "viewer-app/public/ldraw"
+    , "../brick-catalog/raw"
+    ]
+
 readPartFile :: Text -> IO (Maybe Text)
 readPartFile partName = do
     let namePath = Text.unpack partName
-    let candidates
-            | "s/" `Text.isPrefixOf` partName =
-                [ "ldraw/parts" </> namePath
-                , "viewer-app/public/ldraw/parts" </> namePath
-                ]
-            | "48/" `Text.isPrefixOf` partName =
-                [ "ldraw/p" </> namePath
-                , "viewer-app/public/ldraw/p" </> namePath
-                ]
-            | otherwise =
-                [ "ldraw/parts" </> namePath
-                , "ldraw/p" </> namePath
-                , "viewer-app/public/ldraw/parts" </> namePath
-                , "viewer-app/public/ldraw/p" </> namePath
-                ]
+    let subdirs
+            | "s/" `Text.isPrefixOf` partName = ["parts"]
+            | "48/" `Text.isPrefixOf` partName = ["p"]
+            | otherwise = ["parts", "p"]
+    let candidates = [root </> subdir </> namePath | root <- ldrawRoots, subdir <- subdirs]
     existing <- firstExistingFile candidates
     case existing of
         Just path ->

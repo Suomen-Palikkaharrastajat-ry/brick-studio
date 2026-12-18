@@ -12,6 +12,7 @@ module Gear.Detect exposing
     , meshFacts
     , meshMode
     , meshing
+    , singleBevelProfileParts
     )
 
 {-| Gear detection: identify known gear parts within a loaded LDraw
@@ -252,7 +253,8 @@ classifyPair i j g1 g2 ( accC, accA ) =
   - `ParallelMesh` — parallel axles in one plane, like two spur gears. Spur,
     double bevel, crown (its rim teeth) and turntable gears mesh this way.
   - `CrossedMesh` — axles at right angles that cross each other: a crown with
-    a spur, two double bevels, or two single bevels with the same tooth count.
+    a spur, two double bevels, two single bevels with the same tooth count, or
+    two knob wheels.
   - `WormMesh` — a worm and a wheel on skew axles at right angles.
 
 -}
@@ -327,6 +329,9 @@ meshesParallel spec =
             False
 
         WormGear ->
+            False
+
+        KnobWheel ->
             False
 
 
@@ -405,15 +410,19 @@ a 45° pitch cone whose tips sit one addendum (2.5 LDU) outside gives
   - Double bevels (32270, 32269): `f = 5`, either face. This gives the known
     grid layouts 12T/12T each 1 stud from the other axle, 20T/20T each
     1.5 studs, and 12T/20T at 1.5 / 1 stud.
+
   - Single bevels: 6589 `f = 2`, teeth toward +z; 32198/32198a `f = 2`,
     teeth toward −z; 4143 `f = −1.5`, teeth toward −z (low confidence);
     unknown bevel files `f = 2`, either face. Only equal tooth counts mesh
     (single bevels are 45° 1:1 gears).
+
   - Crown (3650, 3650b, 3650c): pitch plane at z = +2.5 (face teeth from the
     disc at z = 0 to their tips at z = +5), so `2.5 + spur pitch radius`, on
     the +z side, window −1.0 .. +2.5 so the spur's tips do not dig into the
     disc. The spur sits at the crown's pitch radius (30) from the crown axle,
     either face, ±3.
+
+  - Knob wheels (32072): only with each other, see `knobWheelRequirement`.
 
 Crowns with bevels or double bevels, and single with double bevels, are not
 allowed (conservative: unverified).
@@ -442,8 +451,23 @@ crossRequirement spec partner =
         ( SpurGear, CrownGear ) ->
             Just { required = partner.pitchRadius, side = EitherSide, near = -3.0, far = 3.0 }
 
+        ( KnobWheel, KnobWheel ) ->
+            Just knobWheelRequirement
+
         _ ->
             Nothing
+
+
+{-| Knob wheels (32072) mesh only with each other on crossing axles. Each
+wheel's knobs sit at radius 22 (tips at 30, z ±10). With both centres `s` from
+the crossing point, the two knob circles meet at radius 22 from each centre
+for any `s` below 22, so the knobs interlock over a range: 1 stud (20) is the
+grid layout, accepted 18 .. 23 (medium confidence: from the geometry, not
+verified with real parts).
+-}
+knobWheelRequirement : CrossRequirement
+knobWheelRequirement =
+    { required = 20, side = EitherSide, near = -2.0, far = 3.0 }
 
 
 bevelRequirement : Float -> ToothSide -> CrossRequirement
@@ -455,21 +479,28 @@ bevelRequirement required side =
 -}
 singleBevelProfile : GearSpec -> ( Float, ToothSide )
 singleBevelProfile spec =
-    case spec.partFile of
-        "6589.dat" ->
-            ( 2.0, PlusSide )
+    singleBevelProfiles
+        |> List.filter (\( file, _ ) -> file == spec.partFile)
+        |> List.head
+        |> Maybe.map Tuple.second
+        |> Maybe.withDefault ( 2.0, EitherSide )
 
-        "32198.dat" ->
-            ( 2.0, MinusSide )
 
-        "32198a.dat" ->
-            ( 2.0, MinusSide )
+singleBevelProfiles : List ( String, ( Float, ToothSide ) )
+singleBevelProfiles =
+    [ ( "6589.dat", ( 2.0, PlusSide ) )
+    , ( "32198.dat", ( 2.0, MinusSide ) )
+    , ( "32198a.dat", ( 2.0, MinusSide ) )
+    , ( "4143.dat", ( -1.5, MinusSide ) )
+    ]
 
-        "4143.dat" ->
-            ( -1.5, MinusSide )
 
-        _ ->
-            ( 2.0, EitherSide )
+{-| The single bevel gears with a measured cone offset and tooth side (others
+get the default profile).
+-}
+singleBevelProfileParts : List String
+singleBevelProfileParts =
+    List.map Tuple.first singleBevelProfiles
 
 
 {-| Reference crossed layouts for two gear parts: the signed offsets of the

@@ -1,25 +1,45 @@
 module LDraw.Connectivity exposing
-    ( BoundingBox3D
+    ( BallSize(..)
+    , BoundingBox3D
     , CollisionMode(..)
     , ConnectionPoint
     , ConnectionType(..)
+    , HingeStyle(..)
     , OBB
     , PartConnectivity
+    , RotationalJoint(..)
     , SnapCandidate
     , SnapGuide(..)
     , SnapPriority(..)
+    , TurntableSize(..)
     , WorldConnectionPoint
     , alignedContactCount
+    , canonicalPart
     , checkCollisions
+    , classifyPrimitive
+    , collisionBoxes
+    , connectivityIn
+    , connectivityTable
+    , defaultBox
     , defaultSnapDistance
     , effectiveEnvelope
     , extractConnections
+    , extractFallbackConnectivity
     , extractPartConnectivity
+    , geometryBounds
+    , hasAntiStuds
+    , hasOffAxisTechnicPoints
     , invertRigid
+    , isAxleFemale
+    , isAxleMale
     , isCompatible
+    , isRotational
     , isSnapColliding
+    , isStudRuled
     , isStudded
     , isUpright
+    , knownCatalogEntry
+    , knownCatalogKeys
     , knownCatalogPart
     , makeAxle
     , makeGear
@@ -27,6 +47,10 @@ module LDraw.Connectivity exposing
     , makeSlope
     , makeTire
     , makeWheelRim
+    , placementBoxes
+    , primitiveKindByName
+    , restBox
+    , rotationalJoint
     , setGuideColliding
     , snapEnterDistance
     , snapReleaseDistance
@@ -48,13 +72,15 @@ module LDraw.Connectivity exposing
 {-| Procedural connection point detection, magnetic snapping, and 3D SAT
 bounding volume collision detection for LDraw models.
 
-Supports studs, anti-studs, Technic pins and axles, clips, bars, and ball
-joints.
+Supports studs, anti-studs, Technic pins and axles, clips, bars, bar holes
+(hollow studs), hinges, turntables, and ball joints.
 
 -}
 
 import Dict exposing (Dict)
-import LDraw.Types exposing (LDrawLine(..), SubFileData)
+import LDraw.MovedParts as MovedParts
+import LDraw.PrimitiveClass as PrimitiveClass exposing (Primitive, PrimitiveKind)
+import LDraw.Types exposing (LDrawLine(..))
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
 import Set
@@ -71,10 +97,59 @@ type ConnectionType
     | TechnicAxleFemale { length : Float }
     | ClipMale { width : Float }
     | BarFemale { diameter : Float }
-    | BallMale
-    | BallSocketFemale
+    | BarHole { diameter : Float }
+    | HingeMale HingeStyle
+    | HingeFemale HingeStyle
+    | TurntableTop TurntableSize
+    | TurntableBase TurntableSize
+    | BallMale BallSize
+    | BallSocketFemale BallSize
     | WheelRim { diameter : Float }
     | WheelTire { diameter : Float }
+
+
+{-| Hinge families: only halves of the same style mate.
+
+  - `FingerHinge`: plates with 2/3 fingers on the end (4275b / 4276b), free.
+  - `ClickHinge`: locking (click) hinges (44301a / 44302a, 44568 / 44570), 22.5° clicks.
+  - `SwivelHinge`: swivel plates on a vertical pin (2429 / 2430), free.
+  - `BrickHinge`: hinge brick base and top (3937 / 3938), free.
+
+-}
+type HingeStyle
+    = FingerHinge
+    | ClickHinge
+    | SwivelHinge
+    | BrickHinge
+
+
+{-| Turntable sizes: only a top and a base of the same size mate.
+-}
+type TurntableSize
+    = Plate2x2
+    | Technic28
+    | Technic60
+
+
+{-| Ball joint sizes: only a ball and a socket of the same size mate.
+
+  - `Joint8`: the 8 LDU ball joint of 14417 / 14418.
+  - `Towball`: the r8 tow ball of 2736 / 6628 and the type 3 socket of 92013.
+  - `Constraction`: the r12.8 Constraction ball 53585 and socket 60176.
+
+-}
+type BallSize
+    = Joint8
+    | Towball
+    | Constraction
+
+
+{-| The degree of freedom of a mated rotational pair (see `rotationalJoint`).
+-}
+type RotationalJoint
+    = HingeJoint HingeStyle
+    | TurntableJoint TurntableSize
+    | BallJoint BallSize
 
 
 {-| A local connection site on a part.
@@ -217,14 +292,108 @@ canConnect a b =
         ( ClipMale _, BarFemale _ ) ->
             True
 
-        ( BallMale, BallSocketFemale ) ->
-            True
+        ( BarFemale bar, BarHole hole ) ->
+            abs (bar.diameter - hole.diameter) <= 0.5
+
+        ( HingeMale s, HingeFemale t ) ->
+            s == t
+
+        ( TurntableTop top, TurntableBase base ) ->
+            top == base
+
+        ( BallMale ball, BallSocketFemale socket ) ->
+            ball == socket
 
         ( WheelRim r, WheelTire t ) ->
             abs (r.diameter - t.diameter) <= 2.5
 
         _ ->
             False
+
+
+{-| Whether a connection type is one half of a rotational joint: a hinge, a
+turntable, or a ball joint.
+-}
+isRotational : ConnectionType -> Bool
+isRotational conn =
+    case conn of
+        HingeMale _ ->
+            True
+
+        HingeFemale _ ->
+            True
+
+        TurntableTop _ ->
+            True
+
+        TurntableBase _ ->
+            True
+
+        BallMale _ ->
+            True
+
+        BallSocketFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The joint two placed connection points form when they are mated halves of a
+hinge, a turntable, or a ball joint: compatible types, positions within 1 LDU,
+and, for hinges and turntables, parallel axes (|n·n| > 0.9; a ball turns any
+way). Order does not matter.
+-}
+rotationalJoint : WorldConnectionPoint -> WorldConnectionPoint -> Maybe RotationalJoint
+rotationalJoint a b =
+    let
+        together =
+            Vec3.distance a.worldPosition b.worldPosition <= 1.0
+
+        parallel =
+            abs (Vec3.dot a.worldNormal b.worldNormal) > 0.9
+    in
+    if not (together && isRotational a.connType && isCompatible a.connType b.connType) then
+        Nothing
+
+    else
+        case a.connType of
+            HingeMale style ->
+                if parallel then
+                    Just (HingeJoint style)
+
+                else
+                    Nothing
+
+            HingeFemale style ->
+                if parallel then
+                    Just (HingeJoint style)
+
+                else
+                    Nothing
+
+            TurntableTop size ->
+                if parallel then
+                    Just (TurntableJoint size)
+
+                else
+                    Nothing
+
+            TurntableBase size ->
+                if parallel then
+                    Just (TurntableJoint size)
+
+                else
+                    Nothing
+
+            BallMale size ->
+                Just (BallJoint size)
+
+            BallSocketFemale size ->
+                Just (BallJoint size)
+
+            _ ->
+                Nothing
 
 
 isAxleMale : ConnectionType -> Bool
@@ -258,6 +427,7 @@ connectionPairBias dragged target =
     else if
         (isAxleMale dragged && isAxleFemale target)
             || (isAxleFemale dragged && isAxleMale target)
+            || (isRotational dragged && isCompatible dragged target)
     then
         -3.0
 
@@ -496,11 +666,7 @@ solveSnapCandidatesWithPriority :
 solveSnapCandidatesWithPriority priority maxDist rotationIndex currentMatrix draggedPoints targetPoints =
     let
         accessibleTargetPoints =
-            List.filter
-                (\tp ->
-                    not (tp.connType == AntiStud && Vec3.getY tp.worldPosition >= -0.01 && Vec3.getY tp.worldNormal > 0.7)
-                )
-                targetPoints
+            List.filter isAccessibleTarget targetPoints
 
         evalPair ( draggedLocal, draggedWorldPos ) targetWorld =
             if not (isCompatible draggedLocal.connType targetWorld.connType) then
@@ -603,6 +769,15 @@ solveSnapCandidatesWithPriority priority maxDist rotationIndex currentMatrix dra
     List.map (\( _, _, candidate ) -> candidate) rankedCandidates
 
 
+{-| A target point a dragged part can reach: anti-studs facing down at or
+below the ground plane (the underside of a part resting on the floor) are not.
+The candidate search and the latched (hysteresis) path both use this filter.
+-}
+isAccessibleTarget : WorldConnectionPoint -> Bool
+isAccessibleTarget tp =
+    not (tp.connType == AntiStud && Vec3.getY tp.worldPosition >= -0.01 && Vec3.getY tp.worldNormal > 0.7)
+
+
 {-| Solve the best magnetic snap transformation satisfying a validation predicate.
 Returns the highest-scoring candidate for which `isValid candidate` is True.
 -}
@@ -699,6 +874,10 @@ solveSnapWithHysteresisAndPredicateWithPriority :
     -> List WorldConnectionPoint
     -> Maybe SnapCandidate
 solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist releaseDist maybeActive rotationIndex currentMatrix draggedPoints targetPoints =
+    let
+        accessibleTargetPoints =
+            List.filter isAccessibleTarget targetPoints
+    in
     case maybeActive of
         Just active ->
             let
@@ -708,7 +887,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                 dist =
                     Vec3.distance draggedPos active.targetPoint.worldPosition
             in
-            if dist <= releaseDist then
+            if dist <= releaseDist && isAccessibleTarget active.targetPoint then
                 let
                     draggedWorldNormal =
                         transformDirection currentMatrix active.draggedPoint.normal
@@ -743,7 +922,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                                 connectionPairBias active.draggedPoint.connType active.targetPoint.connType
 
                             activeContactCount =
-                                alignedContactCount snapMat active.targetPlacementId draggedPoints targetPoints
+                                alignedContactCount snapMat active.targetPlacementId draggedPoints accessibleTargetPoints
 
                             activeContactBonus =
                                 case priority of
@@ -775,7 +954,7 @@ solveSnapWithHysteresisAndPredicateWithPriority priority isValid enterDist relea
                                         connectionPairBias alternative.draggedPoint.connType alternative.targetPoint.connType
 
                                     altContactCount =
-                                        alignedContactCount alternative.snapMatrix alternative.targetPlacementId draggedPoints targetPoints
+                                        alignedContactCount alternative.snapMatrix alternative.targetPlacementId draggedPoints accessibleTargetPoints
 
                                     altContactBonus =
                                         case priority of
@@ -841,16 +1020,29 @@ isDirectional conn =
         BarFemale _ ->
             True
 
-        BallMale ->
+        BarHole _ ->
             True
 
-        BallSocketFemale ->
+        TurntableTop _ ->
+            True
+
+        TurntableBase _ ->
+            True
+
+        BallMale _ ->
+            True
+
+        BallSocketFemale _ ->
             True
 
         _ ->
             False
 
 
+{-| Axis-like connections whose normal is sign-free: a pin, an axle, a bar or a
+hinge's pivot axis seat either way round. Turntables and balls stay one-sided
+(their normals face each other when mated).
+-}
 isBidirectionalAxis : ConnectionType -> Bool
 isBidirectionalAxis conn =
     case conn of
@@ -870,6 +1062,15 @@ isBidirectionalAxis conn =
             True
 
         BarFemale _ ->
+            True
+
+        BarHole _ ->
+            True
+
+        HingeMale _ ->
+            True
+
+        HingeFemale _ ->
             True
 
         WheelRim _ ->
@@ -1157,6 +1358,46 @@ effectiveEnvelope box connections =
     }
 
 
+{-| The box of a part without a table entry or geometry: a 1 × 1 brick with its
+stud (LDraw, Y down).
+-}
+defaultBox : BoundingBox3D
+defaultBox =
+    { min = vec3 -10 -4 -10, max = vec3 10 24 10 }
+
+
+{-| Every box a part collides with: each of its boxes as an `effectiveEnvelope`
+(stud protrusions trimmed), or `defaultBox`'s envelope for a part without
+boxes. Drags in the studio and Health's overlap check both use all of them,
+so a part can sit in the step of a stepped part (a tyre's ring boxes, a curved
+slope's levels) and cannot sit inside any of its boxes.
+-}
+collisionBoxes : PartConnectivity -> List BoundingBox3D
+collisionBoxes conn =
+    case conn.boundingBoxes of
+        [] ->
+            [ effectiveEnvelope defaultBox conn.connections ]
+
+        boxes ->
+            List.map (\box -> effectiveEnvelope box conn.connections) boxes
+
+
+{-| The box a part rests by: its first box's `effectiveEnvelope` (the table
+lists the box that reaches the part's bottom first), or `defaultBox`'s.
+-}
+restBox : PartConnectivity -> BoundingBox3D
+restBox conn =
+    effectiveEnvelope (List.head conn.boundingBoxes |> Maybe.withDefault defaultBox) conn.connections
+
+
+{-| A placement's collision boxes as `checkCollisions` / `isSnapColliding`
+entries: one `( id, matrix, box )` per box of `collisionBoxes`.
+-}
+placementBoxes : Int -> Mat4 -> PartConnectivity -> List ( Int, Mat4, BoundingBox3D )
+placementBoxes id matrix conn =
+    List.map (\box -> ( id, matrix, box )) (collisionBoxes conn)
+
+
 trimDimension : (Vec3 -> Float) -> Float -> Float -> List ( Vec3, Vec3 ) -> ( Float, Float )
 trimDimension getCoord minVal maxVal studs =
     let
@@ -1348,193 +1589,772 @@ isSnapColliding tolerance leadId leadOrigMatrix draggedOrigPlacements scenePlace
 
 
 
--- ── Connection Extraction ────────────────────────────────────────────────────
+-- ── Connection Extraction (fallback for parts without a table entry) ─────────
 
 
-{-| Extract connection points directly from parsed LDraw lines and subfile references.
+{-| Extract connection points from parsed LDraw lines alone (nothing else is
+loaded): the connection primitives they reference, read as
+`extractFallbackConnectivity` reads them.
 -}
 extractConnections : List LDrawLine -> List ConnectionPoint
 extractConnections lines =
-    let
-        extractSubfile idx line acc =
-            case line of
-                SubFileRef sub ->
-                    case classifySubfile sub of
-                        Just ( connType, norm, tang ) ->
-                            let
-                                pt =
-                                    { id = idx
-                                    , connType = connType
-                                    , localPosition = Mat4.transform sub.transform (primitiveAnchor connType)
-                                    , normal = transformDirection sub.transform norm
-                                    , tangent = transformDirection sub.transform tang
-                                    }
-                            in
-                            pt :: acc
+    fallbackPoints (walkPrimitives (\_ -> Nothing) 0 Mat4.identity lines emptyWalk)
 
-                        Nothing ->
-                            acc
+
+{-| A connection primitive referenced somewhere in a part: its class, its
+transform in part space and its own local Y extent.
+-}
+type alias PrimitiveInstance =
+    { kind : PrimitiveKind
+    , name : String
+    , matrix : Mat4
+    , minY : Float
+    , maxY : Float
+    }
+
+
+{-| What a walk over a part's lines found: connection primitives, friction rib
+spots and the table points of known parts it references.
+-}
+type alias Walk =
+    { primitives : List PrimitiveInstance
+    , ribs : List Vec3
+    , tablePoints : List ConnectionPoint
+    }
+
+
+emptyWalk : Walk
+emptyWalk =
+    { primitives = [], ribs = [], tablePoints = [] }
+
+
+{-| How deep the fallback walks into sub-files (part → subpart → stud group →
+…); the curated parts reach their connection primitives within 5 levels.
+-}
+fallbackMaxDepth : Int
+fallbackMaxDepth =
+    8
+
+
+{-| A file name as the fallback compares it: lower case, `/` separators, no
+leading `p/`, `48/` or `8/` (hi- and lo-res primitive folders).
+-}
+primitiveBaseName : String -> String
+primitiveBaseName file =
+    let
+        name =
+            normaliseFileName file
+
+        dropPrefix prefix s =
+            if String.startsWith prefix s then
+                String.dropLeft (String.length prefix) s
+
+            else
+                s
+    in
+    name |> dropPrefix "p/" |> dropPrefix "48/" |> dropPrefix "8/"
+
+
+normaliseFileName : String -> String
+normaliseFileName file =
+    String.toLower (String.replace "\\" "/" (String.trim file))
+
+
+{-| The class of a connection primitive: the generated `LDraw.PrimitiveClass`
+list (every primitive the curated parts use, with its own Y extent), else the
+name rules of `primitiveKindByName` with a default extent.
+-}
+classifyPrimitive : String -> Maybe Primitive
+classifyPrimitive file =
+    let
+        base =
+            primitiveBaseName file
+    in
+    case Dict.get base PrimitiveClass.primitives of
+        Just primitive ->
+            Just primitive
+
+        Nothing ->
+            primitiveKindByName base
+                |> Maybe.map
+                    (\kind ->
+                        case kind of
+                            PrimitiveClass.Stud ->
+                                { kind = kind, minY = -4, maxY = 0 }
+
+                            PrimitiveClass.AntiStud ->
+                                { kind = kind, minY = -4, maxY = 0 }
+
+                            PrimitiveClass.PinMale ->
+                                { kind = kind, minY = -20, maxY = 0 }
+
+                            PrimitiveClass.PinMaleFriction ->
+                                { kind = kind, minY = -20, maxY = 0 }
+
+                            _ ->
+                                { kind = kind, minY = 0, maxY = 1 }
+                    )
+
+
+{-| The class of a primitive by its base file name (see `primitiveBaseName`),
+by the rules of the review tool's PRIMITIVES and AUXILIARY tables
+(`scripts/generate-part-geometry-facts.mjs`). PrimitiveClassTest checks them
+against every primitive in `LDraw.PrimitiveClass`.
+-}
+primitiveKindByName : String -> Maybe PrimitiveKind
+primitiveKindByName file =
+    let
+        name =
+            if String.endsWith ".dat" file then
+                String.dropRight 4 file
+
+            else
+                file
+
+        after prefix =
+            if String.startsWith prefix name then
+                Just (String.dropLeft (String.length prefix) name)
+
+            else
+                Nothing
+
+        digits s =
+            s /= "" && String.all Char.isDigit s
+
+        optDigits s =
+            String.all Char.isDigit s
+
+        lowerAlnum s =
+            String.all (\c -> Char.isDigit c || Char.isLower c) s
+
+        afterIs prefix check =
+            Maybe.map check (after prefix) == Just True
+
+        fractionTube =
+            case String.split "-" name of
+                [ numerator, rest ] ->
+                    let
+                        denominatorLength =
+                            String.toList rest |> takeWhileCount Char.isDigit
+                    in
+                    digits numerator
+                        && denominatorLength
+                        > 0
+                        && String.startsWith "stud4" (String.dropLeft denominatorLength rest)
+                        && lowerAlnum (String.dropLeft (denominatorLength + 5) rest)
 
                 _ ->
-                    acc
+                    False
+
+        isStud =
+            List.member name [ "stud", "studa", "stud2", "stud2a", "stud6", "stud6a", "stud10", "stud15" ]
+                || afterIs "studp" digits
+                || String.startsWith "stud-logo" name
+                || String.startsWith "stud2-logo" name
+
+        isAntiStud =
+            fractionTube
+                || afterIs "stud4" lowerAlnum
+                || afterIs "stud3" lowerAlnum
+                || List.member name [ "stud18a", "stud23d", "stud2s", "stud2s2", "tube" ]
+                || afterIs "studtube" optDigits
+
+        isPinHole =
+            List.member name [ "peghole", "pinhole", "beamhole", "beamhol2", "connhole" ]
+                || afterIs "connhol" digits
+                || afterIs "wpinhol" optDigits
+
+        isAxleProfile =
+            name
+                == "axlehole"
+                || afterIs "axlehol" digits
+                || afterIs "axleho" digits
+                || (case String.toList name of
+                        'a' :: 'x' :: 'l' :: d :: rest ->
+                            let
+                                tail =
+                                    String.fromList rest
+                            in
+                            Char.isDigit d
+                                && (tail
+                                        == "hole"
+                                        || (String.startsWith "hol" tail && digits (String.dropLeft 3 tail))
+                                        || (String.startsWith "ho" tail && digits (String.dropLeft 2 tail))
+                                   )
+
+                        _ ->
+                            False
+                   )
+
+        isAuxiliary =
+            afterIs "confricrib" optDigits
+                || List.member name [ "fric", "connectring", "stud2s2e", "steerend", "empty", "stud7", "stud8" ]
+                || afterIs "connectcollar" optDigits
+                || afterIs "connectslit" optDigits
+                || afterIs "npeghol" lowerAlnum
+                || afterIs "st4jfil" digits
+                || afterIs "boxjcyl" digits
+                || afterIs "ridge" (String.all Char.isLower)
+                || afterIs "bush" lowerAlnum
+                || (case after "cylj" |> Maybe.map (String.split "x") of
+                        Just [ a, b ] ->
+                            digits a && digits b
+
+                        _ ->
+                            False
+                   )
     in
-    List.indexedMap (\i l -> ( i, l )) lines
-        |> List.foldl (\( i, l ) acc -> extractSubfile i l acc) []
-        |> List.reverse
+    if isStud then
+        Just PrimitiveClass.Stud
 
+    else if isAntiStud then
+        Just PrimitiveClass.AntiStud
 
-classifySubfile : SubFileData -> Maybe ( ConnectionType, Vec3, Vec3 )
-classifySubfile sub =
-    let
-        file =
-            String.toLower sub.file
-    in
-    if isStudFile file then
-        Just ( Stud, vec3 0 -1 0, vec3 1 0 0 )
+    else if isPinHole then
+        Just PrimitiveClass.PinHole
 
-    else if isAntiStudFile file then
-        -- The tube primitives run from their base (Y = 0, against the part's
-        -- ceiling) to their open end at Y = -4: the opening faces local -Y
-        -- (see primitiveAnchor). Parts flip them with a negative Y scale, so the
-        -- opening ends up facing down out of the part's underside.
-        Just ( AntiStud, vec3 0 -1 0, vec3 1 0 0 )
+    else if isAxleProfile then
+        if List.member name [ "axlehol8", "axleho10" ] then
+            Just PrimitiveClass.AxleBody
 
-    else if isAxleHoleFile file then
-        Just ( TechnicAxleFemale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+        else if name == "axleho12" then
+            Just PrimitiveClass.AxleFiller
 
-    else if isAxleMaleFile file then
-        Just ( TechnicAxleMale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+        else
+            Just PrimitiveClass.AxleProfile
 
-    else if isPinHoleFile file then
-        Just ( TechnicPinFemale { length = 20.0 }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "axle" || afterIs "axleend" optDigits then
+        Just PrimitiveClass.AxleEnd
 
-    else if isFrictionPinMaleFile file then
-        Just ( TechnicPinMale { length = 20.0, friction = True }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "connect" || afterIs "connect" digits then
+        Just PrimitiveClass.PinMale
 
-    else if isFrictionlessPinMaleFile file then
-        Just ( TechnicPinMale { length = 20.0, friction = False }, vec3 0 0 1, vec3 1 0 0 )
+    else if afterIs "confric" optDigits then
+        Just PrimitiveClass.PinMaleFriction
 
-    else if String.contains "clip" file then
-        Just ( ClipMale { width = 4.0 }, vec3 0 0 1, vec3 1 0 0 )
+    else if name == "wpin" || afterIs "wpin" (\s -> digits s || (String.endsWith "a" s && digits (String.dropRight 1 s))) then
+        Just PrimitiveClass.WheelPin
 
-    else if String.contains "bar" file then
-        Just ( BarFemale { diameter = 4.0 }, vec3 0 1 0, vec3 1 0 0 )
+    else if afterIs "clip" digits then
+        Just PrimitiveClass.Clip
 
-    else if String.contains "joint8ball" file || String.contains "towball" file then
-        Just ( BallMale, vec3 0 -1 0, vec3 1 0 0 )
+    else if afterIs "clh" (String.all (\c -> Char.isDigit c || Char.isLower c || c == '-')) then
+        Just PrimitiveClass.ClickHinge
 
-    else if String.contains "joint8socket" file then
-        Just ( BallSocketFemale, vec3 0 1 0, vec3 1 0 0 )
+    else if afterIs "h" digits then
+        Just PrimitiveClass.HingeFinger
+
+    else if List.member name [ "joint8ball", "towball" ] then
+        Just PrimitiveClass.Ball
+
+    else if name == "socket" || afterIs "joint8socket" optDigits then
+        Just PrimitiveClass.BallSocket
+
+    else if afterIs "tooth" lowerAlnum then
+        Just PrimitiveClass.GearTooth
+
+    else if isAuxiliary then
+        Just PrimitiveClass.Auxiliary
 
     else
         Nothing
 
 
-{-| Where a connection primitive's connection point sits in its own space. A stud
-is anchored at its base (the origin). An anti-stud tube (stud3, stud4, …) is
-anchored at its open end, local Y = -4, where a stud enters it: in a part that
-is the underside face (a plate's Y = 8, a brick's Y = 24), as the catalog has it.
+takeWhileCount : (a -> Bool) -> List a -> Int
+takeWhileCount predicate items =
+    case items of
+        first :: rest ->
+            if predicate first then
+                1 + takeWhileCount predicate rest
+
+            else
+                0
+
+        [] ->
+            0
+
+
+{-| Walk a part's lines into its sub-files (`resolve`, names normalised like
+the part cache's), collecting connection primitives, friction ribs and the
+table points of known parts. Connection primitives are not walked into.
 -}
-primitiveAnchor : ConnectionType -> Vec3
-primitiveAnchor connType =
-    case connType of
-        AntiStud ->
-            vec3 0 -4 0
+walkPrimitives : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> Walk -> Walk
+walkPrimitives resolve depth matrix lines walk =
+    if depth > fallbackMaxDepth then
+        walk
 
-        _ ->
-            vec3 0 0 0
+    else
+        List.foldl
+            (\line acc ->
+                case line of
+                    SubFileRef sub ->
+                        let
+                            comb =
+                                Mat4.mul matrix sub.transform
 
+                            name =
+                                normaliseFileName sub.file
+                        in
+                        case classifyPrimitive name of
+                            Just primitive ->
+                                case primitive.kind of
+                                    PrimitiveClass.Auxiliary ->
+                                        if String.startsWith "confricrib" (primitiveBaseName name) then
+                                            { acc | ribs = Mat4.transform comb (vec3 0 0 0) :: acc.ribs }
 
-isStudFile : String -> Bool
-isStudFile f =
-    f
-        == "stud.dat"
-        || f
-        == "stud2.dat"
-        || f
-        == "stud2a.dat"
-        || f
-        == "stud10.dat"
-        || f
-        == "stud15.dat"
-        || f
-        == "studp01.dat"
-        || String.startsWith "stud-logo" f
+                                        else
+                                            acc
 
+                                    PrimitiveClass.GearTooth ->
+                                        acc
 
-isAntiStudFile : String -> Bool
-isAntiStudFile f =
-    String.startsWith "stud4" f
-        || String.startsWith "stud3" f
-        || f
-        == "tube.dat"
-        || f
-        == "studtube.dat"
-        || f
-        == "studtube2.dat"
+                                    PrimitiveClass.ClickHinge ->
+                                        acc
 
+                                    PrimitiveClass.HingeFinger ->
+                                        acc
 
-isAxleHoleFile : String -> Bool
-isAxleHoleFile f =
-    String.startsWith "axlehole" f
-        || String.startsWith "axlehol" f
-        || String.startsWith "axl2ho" f
-        || String.startsWith "axl3ho" f
-        || String.startsWith "axl4ho" f
-        || String.startsWith "axl5ho" f
+                                    kind ->
+                                        { acc
+                                            | primitives =
+                                                { kind = kind
+                                                , name = primitiveBaseName name
+                                                , matrix = comb
+                                                , minY = primitive.minY
+                                                , maxY = primitive.maxY
+                                                }
+                                                    :: acc.primitives
+                                        }
 
+                            Nothing ->
+                                case knownCatalogPart name of
+                                    Just catalogPart ->
+                                        { acc
+                                            | tablePoints =
+                                                List.map
+                                                    (\point ->
+                                                        { point
+                                                            | localPosition = Mat4.transform comb point.localPosition
+                                                            , normal = transformDirection comb point.normal
+                                                            , tangent = transformDirection comb point.tangent
+                                                        }
+                                                    )
+                                                    catalogPart.connections
+                                                    ++ acc.tablePoints
+                                        }
 
-isAxleMaleFile : String -> Bool
-isAxleMaleFile f =
-    f
-        == "axle.dat"
-        || String.startsWith "axleend" f
-        || f
-        == "axles.dat"
+                                    Nothing ->
+                                        case resolveFile resolve name of
+                                            Just subLines ->
+                                                walkPrimitives resolve (depth + 1) comb subLines acc
 
+                                            Nothing ->
+                                                acc
 
-isPinHoleFile : String -> Bool
-isPinHoleFile f =
-    String.contains "pinhole" f
-        || f
-        == "peghole.dat"
-        || f
-        == "beamhole.dat"
-        || f
-        == "connhole.dat"
-        || String.startsWith "wpinhol" f
-
-
-isFrictionPinMaleFile : String -> Bool
-isFrictionPinMaleFile f =
-    String.contains "confric" f
-
-
-isFrictionlessPinMaleFile : String -> Bool
-isFrictionlessPinMaleFile f =
-    f
-        == "connect.dat"
-        || f
-        == "connect1.dat"
-        || f
-        == "connect2.dat"
-        || f
-        == "connect8.dat"
-        || f
-        == "pin.dat"
-        || String.startsWith "wpin" f
+                    _ ->
+                        acc
+            )
+            walk
+            lines
 
 
-isPinMaleFile : String -> Bool
-isPinMaleFile f =
-    isFrictionPinMaleFile f || isFrictionlessPinMaleFile f
+{-| Look a file up as given, else normalised (lower case, `/` separators).
+-}
+resolveFile : (String -> Maybe (List LDrawLine)) -> String -> Maybe (List LDrawLine)
+resolveFile resolve name =
+    case resolve name of
+        Just lines ->
+            Just lines
+
+        Nothing ->
+            let
+                normalised =
+                    normaliseFileName name
+            in
+            if normalised /= name then
+                resolve normalised
+
+            else
+                Nothing
+
+
+{-| A primitive's segment along its own local Y axis, in part space.
+-}
+type alias Segment =
+    { a : Vec3
+    , b : Vec3
+    , dir : Vec3
+    , kinds : List PrimitiveKind
+    }
+
+
+{-| Collinear segments merged into one run: the line through `origin` along
+`dir`, from `t0` to `t1`.
+-}
+type alias Run =
+    { origin : Vec3
+    , dir : Vec3
+    , t0 : Float
+    , t1 : Float
+    , kinds : List PrimitiveKind
+    }
+
+
+segmentOf : PrimitiveInstance -> Segment
+segmentOf instance =
+    let
+        a =
+            Mat4.transform instance.matrix (vec3 0 instance.minY 0)
+
+        b =
+            Mat4.transform instance.matrix (vec3 0 instance.maxY 0)
+
+        along =
+            Vec3.sub b a
+
+        dir =
+            if Vec3.length along > 1.0e-6 then
+                canonicalAxis (Vec3.normalize along)
+
+            else
+                canonicalAxis (safeNormalize (transformDirection instance.matrix (vec3 0 1 0)))
+    in
+    { a = a, b = b, dir = dir, kinds = [ instance.kind ] }
+
+
+safeNormalize : Vec3 -> Vec3
+safeNormalize v =
+    if Vec3.length v < 1.0e-9 then
+        vec3 0 1 0
+
+    else
+        Vec3.normalize v
+
+
+{-| A sign-free axis: its first clearly non-zero component is positive.
+-}
+canonicalAxis : Vec3 -> Vec3
+canonicalAxis v =
+    let
+        firstNonZero =
+            [ Vec3.getX v, Vec3.getY v, Vec3.getZ v ] |> List.filter (\c -> abs c > 1.0e-6) |> List.head |> Maybe.withDefault 1
+    in
+    if firstNonZero < 0 then
+        Vec3.negate v
+
+    else
+        v
+
+
+{-| Merge collinear segments whose extents are at most `gap` LDU apart into runs
+(repeatedly, so a later segment can bridge two runs).
+-}
+mergeSegments : Float -> List Segment -> List Run
+mergeSegments gap segments =
+    let
+        toRun s =
+            let
+                ta =
+                    0
+
+                tb =
+                    Vec3.dot (Vec3.sub s.b s.a) s.dir
+            in
+            { origin = s.a, dir = s.dir, t0 = min ta tb, t1 = max ta tb, kinds = s.kinds }
+    in
+    mergeRuns gap (List.map toRun segments)
+
+
+mergeRuns : Float -> List Run -> List Run
+mergeRuns gap runs =
+    let
+        step run merged =
+            case findJoin run merged of
+                Just ( joined, rest ) ->
+                    joinRuns joined run :: rest
+
+                Nothing ->
+                    merged ++ [ run ]
+
+        findJoin run merged =
+            case List.partition (canJoin gap run) merged of
+                ( first :: others, rest ) ->
+                    Just ( first, others ++ rest )
+
+                ( [], _ ) ->
+                    Nothing
+
+        once =
+            List.foldl step [] runs
+    in
+    if List.length once == List.length runs then
+        once
+
+    else
+        mergeRuns gap once
+
+
+canJoin : Float -> Run -> Run -> Bool
+canJoin gap r g =
+    let
+        parallel =
+            abs (abs (Vec3.dot g.dir r.dir) - 1) < 1.0e-3
+
+        off =
+            Vec3.sub r.origin g.origin
+
+        perp =
+            Vec3.length (Vec3.sub off (Vec3.scale (Vec3.dot off g.dir) g.dir))
+
+        ( lo, hi ) =
+            spanOn g r
+    in
+    parallel && perp <= 0.5 && lo <= g.t1 + gap && hi >= g.t0 - gap
+
+
+{-| The extent of run `r` measured along run `g`'s line.
+-}
+spanOn : Run -> Run -> ( Float, Float )
+spanOn g r =
+    let
+        at t =
+            Vec3.dot (Vec3.sub (Vec3.add r.origin (Vec3.scale t r.dir)) g.origin) g.dir
+
+        ends =
+            [ at r.t0, at r.t1 ]
+    in
+    ( List.minimum ends |> Maybe.withDefault 0, List.maximum ends |> Maybe.withDefault 0 )
+
+
+joinRuns : Run -> Run -> Run
+joinRuns g r =
+    let
+        ( lo, hi ) =
+            spanOn g r
+    in
+    { g | t0 = min g.t0 lo, t1 = max g.t1 hi, kinds = g.kinds ++ r.kinds }
+
+
+runCentre : Run -> Vec3
+runCentre run =
+    Vec3.add run.origin (Vec3.scale ((run.t0 + run.t1) / 2) run.dir)
+
+
+runLength : Run -> Float
+runLength run =
+    run.t1 - run.t0
+
+
+{-| The connection points of a walk, ids from 1: table points of known
+sub-parts as they are, then (deduplicated within 0.5 LDU per type) studs at
+their base, anti-studs at their open end, one pin per pin end (a plain pin end
+with friction ribs on it is a friction pin), one axle point per 20 LDU of each
+axle run, and a hole's centre and both entrances for each hole run. A run of
+axle profiles is an axle when it holds an axle end or body marker
+(`axlehol8`, `axleho10`), else a hole; filler (`axleho12`) alone is neither.
+Pin hole pieces up to 17 LDU apart are one hole (a beam hole drawn as two rims).
+-}
+fallbackPoints : Walk -> List ConnectionPoint
+fallbackPoints walk =
+    let
+        instances =
+            List.reverse walk.primitives
+
+        ofKinds kinds =
+            List.filter (\i -> List.member i.kind kinds) instances
+
+        point connType position normal tangent =
+            { id = 0, connType = connType, localPosition = position, normal = safeNormalize normal, tangent = safeNormalize tangent }
+
+        studs =
+            ofKinds [ PrimitiveClass.Stud ]
+                |> List.map (\i -> point Stud (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix (vec3 0 -1 0)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        antiStuds =
+            ofKinds [ PrimitiveClass.AntiStud ]
+                |> List.map (\i -> point AntiStud (Mat4.transform i.matrix (vec3 0 i.minY 0)) (transformDirection i.matrix (vec3 0 -1 0)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        axleRuns =
+            ofKinds [ PrimitiveClass.AxleProfile, PrimitiveClass.AxleBody, PrimitiveClass.AxleFiller, PrimitiveClass.AxleEnd ]
+                |> List.map segmentOf
+                |> mergeSegments 1
+                |> List.filter (\run -> not (List.all ((==) PrimitiveClass.AxleFiller) run.kinds))
+
+        isAxleBody run =
+            List.any (\k -> k == PrimitiveClass.AxleEnd || k == PrimitiveClass.AxleBody) run.kinds
+
+        axles =
+            axleRuns
+                |> List.filter isAxleBody
+                |> mergeRuns 4
+                |> List.concatMap
+                    (\run ->
+                        let
+                            len =
+                                runLength run
+
+                            count =
+                                max 1 (round (len / 20))
+                        in
+                        List.range 0 (count - 1)
+                            |> List.map
+                                (\i ->
+                                    point (TechnicAxleMale { length = len })
+                                        (Vec3.add (runCentre run) (Vec3.scale ((toFloat i - toFloat (count - 1) / 2) * 20) run.dir))
+                                        run.dir
+                                        (perpendicular run.dir)
+                                )
+                    )
+
+        axleHoles =
+            axleRuns
+                |> List.filter (not << isAxleBody)
+                |> mergeRuns 4
+                |> List.concatMap (\run -> runHolePoints (TechnicAxleFemale { length = runLength run }) run)
+
+        pinHoles =
+            ofKinds [ PrimitiveClass.PinHole ]
+                |> List.map segmentOf
+                |> mergeSegments 17
+                |> List.concatMap (\run -> runHolePoints (TechnicPinFemale { length = runLength run }) run)
+
+        pins =
+            ofKinds [ PrimitiveClass.PinMale, PrimitiveClass.PinMaleFriction, PrimitiveClass.WheelPin ]
+                |> List.map
+                    (\i ->
+                        let
+                            s =
+                                segmentOf i
+
+                            centre =
+                                Vec3.scale 0.5 (Vec3.add s.a s.b)
+
+                            len =
+                                Vec3.distance s.a s.b
+
+                            ribbed =
+                                List.any
+                                    (\rib ->
+                                        let
+                                            off =
+                                                Vec3.sub rib centre
+
+                                            along =
+                                                Vec3.dot off s.dir
+                                        in
+                                        Vec3.length (Vec3.sub off (Vec3.scale along s.dir)) < 1 && abs along <= len / 2 + 2
+                                    )
+                                    walk.ribs
+
+                            friction =
+                                i.kind == PrimitiveClass.PinMaleFriction || (i.kind == PrimitiveClass.PinMale && ribbed)
+
+                            outward =
+                                if Vec3.dot centre s.dir < -0.5 then
+                                    Vec3.negate s.dir
+
+                                else
+                                    s.dir
+                        in
+                        point (TechnicPinMale { length = len, friction = friction }) centre outward (perpendicular outward)
+                    )
+
+        clips =
+            ofKinds [ PrimitiveClass.Clip ]
+                |> List.map (\i -> point (ClipMale { width = 4.0 }) (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix (vec3 0 0 1)) (transformDirection i.matrix (vec3 1 0 0)))
+
+        balls =
+            instances
+                |> List.filterMap
+                    (\i ->
+                        let
+                            at connType normal =
+                                Just (point connType (Mat4.transform i.matrix (vec3 0 0 0)) (transformDirection i.matrix normal) (transformDirection i.matrix (vec3 1 0 0)))
+                        in
+                        case ( i.kind, i.name ) of
+                            ( PrimitiveClass.Ball, "joint8ball.dat" ) ->
+                                at (BallMale Joint8) (vec3 0 -1 0)
+
+                            ( PrimitiveClass.Ball, "towball.dat" ) ->
+                                at (BallMale Towball) (vec3 0 -1 0)
+
+                            ( PrimitiveClass.BallSocket, name ) ->
+                                if String.startsWith "joint8socket" name then
+                                    at (BallSocketFemale Joint8) (vec3 0 1 0)
+
+                                else
+                                    Nothing
+
+                            _ ->
+                                Nothing
+                    )
+    in
+    (List.reverse walk.tablePoints
+        ++ dedupePoints (studs ++ antiStuds ++ axles ++ axleHoles ++ pinHoles ++ pins ++ clips ++ balls)
+    )
+        |> List.indexedMap (\i p -> { p | id = i + 1 })
+
+
+{-| A hole run's centre (normal along the run) and both entrances (normals
+facing out of each end); a run shorter than 2 LDU is its centre alone.
+-}
+runHolePoints : ConnectionType -> Run -> List ConnectionPoint
+runHolePoints connType run =
+    let
+        centre =
+            runCentre run
+
+        half =
+            runLength run / 2
+
+        at position normal =
+            { id = 0, connType = connType, localPosition = position, normal = normal, tangent = perpendicular normal }
+    in
+    if half < 1 then
+        [ at centre run.dir ]
+
+    else
+        [ at centre run.dir
+        , at (Vec3.add centre (Vec3.scale half run.dir)) run.dir
+        , at (Vec3.sub centre (Vec3.scale half run.dir)) (Vec3.negate run.dir)
+        ]
+
+
+{-| A unit vector across `axis`.
+-}
+perpendicular : Vec3 -> Vec3
+perpendicular axis =
+    if abs (Vec3.getY axis) > 0.9 then
+        vec3 1 0 0
+
+    else
+        safeNormalize (Vec3.cross (vec3 0 1 0) axis)
+
+
+{-| Drop a point that repeats an earlier one of the same type within 0.5 LDU
+(partial tube walls at one spot, a hole drawn twice).
+-}
+dedupePoints : List ConnectionPoint -> List ConnectionPoint
+dedupePoints points =
+    List.foldl
+        (\p kept ->
+            if List.any (\q -> q.connType == p.connType && Vec3.distance q.localPosition p.localPosition < 0.5) kept then
+                kept
+
+            else
+                p :: kept
+        )
+        []
+        points
+        |> List.reverse
 
 
 
 -- ── Standard Catalog & Recursive Extraction ──────────────────────────────────
 
 
-{-| Get connectivity for standard Lego parts by name or recursive line expansion.
+{-| Get connectivity for a part: its table entry (`knownCatalogPart`, aliases
+followed), else `extractFallbackConnectivity` from its lines.
 -}
 extractPartConnectivity : String -> (String -> Maybe (List LDrawLine)) -> PartConnectivity
 extractPartConnectivity partName lineResolver =
@@ -1543,82 +2363,137 @@ extractPartConnectivity partName lineResolver =
             pc
 
         Nothing ->
-            let
-                lines =
-                    lineResolver partName |> Maybe.withDefault []
-
-                direct =
-                    extractConnections lines
-
-                expanded =
-                    if List.isEmpty direct then
-                        extractRecursive lineResolver 0 Mat4.identity lines []
-
-                    else
-                        direct
-
-                box =
-                    inferBounds expanded
-            in
-            { part = partName
-            , connections = expanded
-            , boundingBoxes = [ box ]
-            }
+            extractFallbackConnectivity partName lineResolver
 
 
-extractRecursive : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> List ConnectionPoint -> List ConnectionPoint
-extractRecursive lineResolver depth currentMat lines acc =
-    if depth > 4 then
+{-| `extractPartConnectivity` for each distinct name of `names`, worked out once:
+a drag or a placement pass looks parts up in it (`connectivityIn`) instead of
+walking an untabled part's geometry again for every placement and every event.
+-}
+connectivityTable : (String -> Maybe (List LDrawLine)) -> List String -> Dict String PartConnectivity
+connectivityTable lineResolver names =
+    List.foldl
+        (\name table ->
+            if Dict.member name table then
+                table
+
+            else
+                Dict.insert name (extractPartConnectivity name lineResolver) table
+        )
+        Dict.empty
+        names
+
+
+{-| A part's connectivity from a `connectivityTable`, else worked out now.
+-}
+connectivityIn : Dict String PartConnectivity -> (String -> Maybe (List LDrawLine)) -> String -> PartConnectivity
+connectivityIn table lineResolver name =
+    case Dict.get name table of
+        Just conn ->
+            conn
+
+        Nothing ->
+            extractPartConnectivity name lineResolver
+
+
+{-| Connectivity read from a part's geometry, ignoring its own table entry:
+the connection primitives found by walking its lines and sub-files (always,
+to any depth up to 8, names normalised like the part cache's; known sub-parts
+contribute their table points), see `fallbackPoints`. The box is the part's
+geometry bounds (`geometryBounds`) when its geometry is loaded, else one
+inferred from the points (`inferBounds`).
+-}
+extractFallbackConnectivity : String -> (String -> Maybe (List LDrawLine)) -> PartConnectivity
+extractFallbackConnectivity partName lineResolver =
+    let
+        lines =
+            resolveFile lineResolver partName |> Maybe.withDefault []
+
+        points =
+            fallbackPoints (walkPrimitives lineResolver 0 Mat4.identity lines emptyWalk)
+
+        box =
+            case geometryBounds lineResolver lines of
+                Just bounds ->
+                    bounds
+
+                Nothing ->
+                    inferBounds points
+    in
+    { part = partName
+    , connections = points
+    , boundingBoxes = [ box ]
+    }
+
+
+{-| The bounds of a part's loaded geometry: every triangle and quad of its
+lines and sub-files (`resolve`, up to 6 levels deep), with each stud's top
+(4 LDU above its base) even when the stud primitive is not loaded. `Nothing`
+when no geometry is loaded. Health and the studio measure untabled parts with
+it, so both see the same box.
+-}
+geometryBounds : (String -> Maybe (List LDrawLine)) -> List LDrawLine -> Maybe BoundingBox3D
+geometryBounds resolve lines =
+    geometryExtent resolve 0 Mat4.identity lines Nothing
+
+
+geometryExtent : (String -> Maybe (List LDrawLine)) -> Int -> Mat4 -> List LDrawLine -> Maybe BoundingBox3D -> Maybe BoundingBox3D
+geometryExtent resolve depth matrix lines acc =
+    if depth > 6 then
         acc
 
     else
         List.foldl
-            (\line currentAcc ->
+            (\line box ->
                 case line of
+                    Triangle t ->
+                        List.foldl (\p b -> growBounds (Mat4.transform matrix p) b) box [ t.p1, t.p2, t.p3 ]
+
+                    Quad q ->
+                        List.foldl (\p b -> growBounds (Mat4.transform matrix p) b) box [ q.p1, q.p2, q.p3, q.p4 ]
+
                     SubFileRef sub ->
                         let
                             comb =
-                                Mat4.mul currentMat sub.transform
-                        in
-                        case classifySubfile sub of
-                            Just ( connType, norm, tang ) ->
-                                { id = List.length currentAcc + 1
-                                , connType = connType
-                                , localPosition = Mat4.transform comb (primitiveAnchor connType)
-                                , normal = transformDirection comb norm
-                                , tangent = transformDirection comb tang
-                                }
-                                    :: currentAcc
+                                Mat4.mul matrix sub.transform
 
-                            Nothing ->
-                                case knownCatalogPart (String.toLower sub.file) of
-                                    Just catalogPart ->
-                                        List.foldl
-                                            (\point points ->
-                                                { point
-                                                    | id = List.length points + 1
-                                                    , localPosition = Mat4.transform comb point.localPosition
-                                                    , normal = transformDirection comb point.normal
-                                                    , tangent = transformDirection comb point.tangent
-                                                }
-                                                    :: points
-                                            )
-                                            currentAcc
-                                            catalogPart.connections
+                            withStudTop =
+                                case classifyPrimitive sub.file of
+                                    Just { kind } ->
+                                        if kind == PrimitiveClass.Stud then
+                                            growBounds (Mat4.transform comb (vec3 0 -4 0)) box
+
+                                        else
+                                            box
 
                                     Nothing ->
-                                        case lineResolver (String.toLower sub.file) of
-                                            Just subLines ->
-                                                extractRecursive lineResolver (depth + 1) comb subLines currentAcc
+                                        box
+                        in
+                        case resolveFile resolve sub.file of
+                            Just subLines ->
+                                geometryExtent resolve (depth + 1) comb subLines withStudTop
 
-                                            Nothing ->
-                                                currentAcc
+                            Nothing ->
+                                withStudTop
 
                     _ ->
-                        currentAcc
+                        box
             )
             acc
             lines
+
+
+growBounds : Vec3 -> Maybe BoundingBox3D -> Maybe BoundingBox3D
+growBounds p box =
+    case box of
+        Nothing ->
+            Just { min = p, max = p }
+
+        Just b ->
+            Just
+                { min = vec3 (min (Vec3.getX p) (Vec3.getX b.min)) (min (Vec3.getY p) (Vec3.getY b.min)) (min (Vec3.getZ p) (Vec3.getZ b.min))
+                , max = vec3 (max (Vec3.getX p) (Vec3.getX b.max)) (max (Vec3.getY p) (Vec3.getY b.max)) (max (Vec3.getZ p) (Vec3.getZ b.max))
+                }
 
 
 inferBounds : List ConnectionPoint -> BoundingBox3D
@@ -1757,6 +2632,59 @@ isUpright conn matrix =
         conn.connections
 
 
+{-| Whether a part has anti-stud points.
+-}
+hasAntiStuds : PartConnectivity -> Bool
+hasAntiStuds conn =
+    List.any (\point -> point.connType == AntiStud) conn.connections
+
+
+{-| Whether the part has a Technic point whose axis is not the stud axis
+(|normal · Y| < 0.9), such as a Technic brick's horizontal pin holes (a
+vertical axle hole, as in 3941 or 4589, runs along the stud axis). No longer
+part of `isStudRuled`: such parts are exempt only while Technic-joined.
+-}
+hasOffAxisTechnicPoints : PartConnectivity -> Bool
+hasOffAxisTechnicPoints conn =
+    List.any
+        (\point -> isTechnicType point.connType && abs (Vec3.getY point.normal) < 0.9)
+        conn.connections
+
+
+isTechnicType : ConnectionType -> Bool
+isTechnicType connType =
+    case connType of
+        TechnicAxleMale _ ->
+            True
+
+        TechnicAxleFemale _ ->
+            True
+
+        TechnicPinMale _ ->
+            True
+
+        TechnicPinFemale _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether the stud lattice rules a part placed at `matrix`: it has studs or
+anti-studs and it stands upright (`isUpright`). The one predicate behind the
+studio's restud after a turn (`Studio.Core`), the workspace's lattice re-snap
+and Health's Misaligned check, so tiles, turntable bases (3680), hinge bricks
+(3937) and Technic bricks (3700) are restudded and a tipped tile is not judged.
+Each caller also exempts a part that is Technic-joined to a part outside the
+moved group (`Studio.Health.isTechnicJoined`): a pin or axle holds it off the
+grid on purpose.
+-}
+isStudRuled : PartConnectivity -> Mat4 -> Bool
+isStudRuled conn matrix =
+    (isStudded conn || hasAntiStuds conn)
+        && isUpright conn matrix
+
+
 isStudPoint : ConnectionPoint -> Bool
 isStudPoint point =
     case point.connType of
@@ -1831,15 +2759,361 @@ studOffset conn matrix =
     { x = offsetAlong Vec3.getX, z = offsetAlong Vec3.getZ }
 
 
-{-| Pre-defined connection layouts for common standard Lego parts.
+{-| Every key of `knownCatalogEntry`'s table (lower-case part numbers without
+".dat"), in table order. Kept by hand next to the table: add a key here when
+you add an entry there. CuratedCoverageTest checks that each key resolves, that
+every curated part with an entry is listed, and that every key is curated.
+Old, moved and legacy names are LDraw.MovedParts aliases, not keys.
+-}
+knownCatalogKeys : List String
+knownCatalogKeys =
+    [ "60592"
+    , "3001"
+    , "3002"
+    , "3003"
+    , "3004"
+    , "3005"
+    , "3006"
+    , "3007"
+    , "3008"
+    , "3009"
+    , "3010"
+    , "3622"
+    , "3020"
+    , "3021"
+    , "3022"
+    , "3023b"
+    , "3024"
+    , "3034"
+    , "3460"
+    , "3666"
+    , "3710"
+    , "3623"
+    , "3795"
+    , "3794a"
+    , "3794b"
+    , "15573"
+    , "87580"
+    , "3031"
+    , "3958"
+    , "41539"
+    , "6141"
+    , "85861"
+    , "32828"
+    , "3062a"
+    , "3062b"
+    , "3700"
+    , "3701"
+    , "3702"
+    , "3703"
+    , "3894"
+    , "6541"
+    , "3709b"
+    , "32523"
+    , "32316"
+    , "32524"
+    , "32449"
+    , "40490"
+    , "32525"
+    , "32009"
+    , "32278"
+    , "3647"
+    , "10928"
+    , "11955"
+    , "4019"
+    , "69778"
+    , "94925"
+    , "32498"
+    , "32072"
+    , "3648b"
+    , "3649"
+    , "32198a"
+    , "32269"
+    , "6589"
+    , "32270"
+    , "4143"
+    , "3650b"
+    , "3650c"
+    , "18938"
+    , "4716"
+    , "32905"
+    , "3704"
+    , "4519"
+    , "3705"
+    , "32073"
+    , "3706"
+    , "44294"
+    , "3707"
+    , "60485"
+    , "3737"
+    , "3708"
+    , "32062"
+    , "6587"
+    , "3713"
+    , "6590"
+    , "32123a"
+    , "2780"
+    , "3673"
+    , "6558"
+    , "32556a"
+    , "43093"
+    , "3749"
+    , "11214"
+    , "4274"
+    , "89678"
+    , "2711"
+    , "32125"
+    , "99009"
+    , "99010"
+    , "4085c"
+    , "30374"
+    , "87087"
+    , "4070"
+    , "4733"
+    , "26604"
+    , "11211"
+    , "30414"
+    , "32952"
+    , "22885"
+    , "36840"
+    , "36841"
+    , "99781"
+    , "99780"
+    , "99207"
+    , "44728"
+    , "99206"
+    , "3070a"
+    , "3070b"
+    , "98138"
+    , "25269"
+    , "24246"
+    , "39739"
+    , "3069a"
+    , "3069b"
+    , "2412a"
+    , "2412b"
+    , "3068a"
+    , "3068b"
+    , "2431"
+    , "6636"
+    , "87079"
+    , "3040a"
+    , "3040b"
+    , "3039"
+    , "3038"
+    , "3037"
+    , "3298"
+    , "54200"
+    , "14417"
+    , "14418"
+    , "4624"
+    , "3641"
+    , "6014b"
+    , "6015"
+    , "56890"
+    , "42610"
+    , "50951"
+    , "55982"
+    , "55981"
+    , "56891"
+    , "56145"
+    , "44309"
+    , "4600"
+    , "4488"
+    , "24326"
+    , "1846"
+    , "50745"
+    , "2352"
+    , "3823"
+    , "3829c01"
+    , "3941"
+    , "4032b"
+    , "3811"
+    , "3867"
+    , "63864"
+    , "60481a"
+    , "35464"
+    , "85984"
+    , "11477"
+    , "15068"
+    , "93273"
+    , "50950"
+    , "61678"
+    , "13547"
+    , "41769a"
+    , "41770a"
+    , "3665b"
+    , "3660b"
+    , "3747b"
+    , "24201"
+    , "98283"
+    , "2877"
+    , "30136"
+    , "4490"
+    , "3659"
+    , "87552"
+    , "4865b"
+    , "3633"
+    , "4589"
+    , "3942c"
+    , "4740"
+    , "43888"
+    , "87994"
+    , "3957a"
+    , "61252"
+    , "15070"
+    , "33291"
+    , "32607"
+    , "2423"
+    , "24866"
+    , "3032"
+    , "3035"
+    , "3036"
+    , "3030"
+    , "3029"
+    , "3028"
+    , "3027"
+    , "4477"
+    , "3023bp00"
+    , "4162"
+    , "26603"
+    , "14769"
+    , "3069bp64"
+    , "14719"
+    , "18674"
+    , "3001b"
+    , "3245c"
+    , "60593"
+    , "59900"
+    , "4286"
+    , "4460b"
+    , "3678b"
+    , "3044b"
+    , "3048b"
+    , "3045"
+    , "3046"
+    , "30413"
+    , "3455"
+    , "6182"
+    , "2489"
+    , "35442"
+    , "51739"
+    , "61485"
+    , "3680"
+    , "4459"
+    , "87083"
+    , "55013"
+    , "4081b"
+    , "63868"
+    , "2555"
+    , "15712"
+    , "2335"
+    , "30258"
+    , "6005"
+    , "2654a"
+    , "32028"
+    , "92013"
+    , "4022"
+    , "4315"
+    , "44570"
+    , "32209"
+    , "32235"
+    , "32054"
+    , "15100"
+    , "18654"
+    , "15459"
+    , "32526"
+    , "32527"
+    , "32528"
+    , "4185a"
+    , "6628"
+    , "2736"
+    , "53585"
+    , "60176"
+    , "2429"
+    , "2430"
+    , "4275b"
+    , "4276b"
+    , "44301a"
+    , "44302a"
+    , "44568"
+    , "3937"
+    , "3938"
+    , "3679"
+    , "3742"
+    , "3711"
+    , "92338-f1"
+    , "92338-f2"
+    , "30104k01"
+    , "30104k02"
+    , "48729a"
+    , "64644"
+    , "4790"
+    , "2417"
+    , "3470"
+    , "3471"
+    , "125c01"
+    , "4000"
+    , "4593"
+    , "60601"
+    , "60602"
+    , "4079"
+    ]
+
+
+{-| A part name as a table key: lower-case, `\` as `/`, without "parts/" and
+".dat" ("Parts\\3001.DAT" -> "3001").
+-}
+partKey : String -> String
+partKey name =
+    String.toLower name
+        |> String.replace "\\" "/"
+        |> String.replace "parts/" ""
+        |> String.replace ".dat" ""
+
+
+{-| The current part a name stands for, as a key (lower-case, without ".dat"):
+an old or moved name (LDraw.MovedParts, generated from brick-catalog) becomes its
+final target, any other name its own key ("4265c.dat" -> "32123a",
+"3001.dat" -> "3001"). The alias is followed even if a moved name had its own
+table entry (`knownCatalogPart` would prefer it); none has one today.
+-}
+canonicalPart : String -> String
+canonicalPart name =
+    let
+        key =
+            partKey name
+    in
+    Dict.get key MovedParts.aliases |> Maybe.withDefault key
+
+
+{-| Pre-defined connection layouts for common standard Lego parts: the table's
+own entry for the name, else the entry of the part it is an alias of
+(LDraw.MovedParts), with `part` naming the requested file ("4275.dat" gets
+4275b's layout as part "4275.dat").
 -}
 knownCatalogPart : String -> Maybe PartConnectivity
 knownCatalogPart name =
     let
-        clean =
-            String.toLower (String.replace ".dat" "" (String.replace "parts/" "" name))
+        key =
+            partKey name
     in
-    case clean of
+    case knownCatalogEntry key of
+        Just conn ->
+            Just conn
+
+        Nothing ->
+            Dict.get key MovedParts.aliases
+                |> Maybe.andThen knownCatalogEntry
+                |> Maybe.map (\conn -> { conn | part = key ++ ".dat" })
+
+
+{-| The table's own entry for a name, without following LDraw.MovedParts
+aliases. Use `knownCatalogPart`; this is for checks of the table itself.
+-}
+knownCatalogEntry : String -> Maybe PartConnectivity
+knownCatalogEntry name =
+    case partKey name of
         "60592" ->
             -- Window 1 x 2 x 2 without sill: 2 x 1 studs on top, 2 bricks (48 LDU) tall,
             -- with the underside anti-studs that seat it on the studs below
@@ -1857,26 +3131,17 @@ knownCatalogPart name =
             -- Brick 2 x 2
             Just (makeBrick 2 2 24 "3003.dat")
 
-        "3003b" ->
-            Just (makeBrick 2 2 24 "3003b.dat")
-
         "3004" ->
             -- Brick 1 x 2
             Just (makeBrick 2 1 24 "3004.dat")
-
-        "3004b" ->
-            Just (makeBrick 2 1 24 "3004b.dat")
 
         "3005" ->
             -- Brick 1 x 1
             Just (makeBrick 1 1 24 "3005.dat")
 
-        "3005b" ->
-            Just (makeBrick 1 1 24 "3005b.dat")
-
         "3006" ->
-            -- Brick 2 x 5
-            Just (makeBrick 5 2 24 "3006.dat")
+            -- Brick 2 x 10
+            Just (makeBrick 10 2 24 "3006.dat")
 
         "3007" ->
             -- Brick 2 x 8
@@ -1910,10 +3175,6 @@ knownCatalogPart name =
             -- Plate 2 x 2
             Just (makeBrick 2 2 8 "3022.dat")
 
-        "3023" ->
-            -- Plate 1 x 2
-            Just (makeBrick 2 1 8 "3023.dat")
-
         "3023b" ->
             Just (makeBrick 2 1 8 "3023b.dat")
 
@@ -1945,14 +3206,11 @@ knownCatalogPart name =
             -- Plate 2 x 6
             Just (makeBrick 6 2 8 "3795.dat")
 
-        "3794" ->
-            Just (makeJumperPlate1x2 "3794.dat")
-
         "3794a" ->
-            Just (makeJumperPlate1x2 "3794a.dat")
+            Just (jumperPlate1x2WithPost "3794a.dat")
 
         "3794b" ->
-            Just (makeJumperPlate1x2 "3794b.dat")
+            Just (jumperPlate1x2WithPost "3794b.dat")
 
         "15573" ->
             Just (makeJumperPlate1x2 "15573.dat")
@@ -1972,33 +3230,25 @@ knownCatalogPart name =
             -- Plate 8 x 8
             Just (makeBrick 8 8 8 "41539.dat")
 
-        "4073" ->
-            -- Plate 1 x 1 Round
-            Just (makeBrick 1 1 8 "4073.dat")
-
         "6141" ->
             -- Plate 1 x 1 Round
             Just (makeBrick 1 1 8 "6141.dat")
 
         "85861" ->
-            -- Plate 1 x 1 Round with open stud
-            Just (makeBrick 1 1 8 "85861.dat")
+            -- Plate 1 x 1 Round with open stud (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 8 "85861.dat"))
 
         "32828" ->
             -- Plate 1 x 1 Round with Horizontal 3.2 Shaft / Bar 1L with Hollow Stud
             Just (withConnections [ barAt 20 (vec3 24 2 0) (vec3 1 0 0) ] (makeBrick 1 1 8 "32828.dat"))
-
-        "3062" ->
-            -- Brick 1 x 1 Round
-            Just (makeBrick 1 1 24 "3062.dat")
 
         "3062a" ->
             -- Brick 1 x 1 Round
             Just (makeBrick 1 1 24 "3062a.dat")
 
         "3062b" ->
-            -- Brick 1 x 1 Round
-            Just (makeBrick 1 1 24 "3062b.dat")
+            -- Brick 1 x 1 Round with open stud (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 24 "3062b.dat"))
 
         "3700" ->
             Just (makeTechnicBrick 2 "3700.dat")
@@ -2091,7 +3341,26 @@ knownCatalogPart name =
             Just (makeLiftarm 7 "32524.dat")
 
         "32449" ->
-            Just (makeLiftarm 9 "32449.dat")
+            -- Technic liftarm thin 1 x 4 (Y ±5): axle holes at z ±30, pin holes
+            -- at z ±10, all along Y
+            let
+                hole i t z =
+                    [ technicAt (i * 3 + 1) t (vec3 0 0 z) (vec3 0 1 0)
+                    , technicAt (i * 3 + 2) t (vec3 0 5 z) (vec3 0 1 0)
+                    , technicAt (i * 3 + 3) t (vec3 0 -5 z) (vec3 0 -1 0)
+                    ]
+            in
+            Just
+                { part = "32449.dat"
+                , connections =
+                    List.concat
+                        [ hole 0 (TechnicAxleFemale { length = 10 }) -30
+                        , hole 1 (TechnicPinFemale { length = 10 }) -10
+                        , hole 2 (TechnicPinFemale { length = 10 }) 10
+                        , hole 3 (TechnicAxleFemale { length = 10 }) 30
+                        ]
+                , boundingBoxes = [ boxOf -10 -5 -40 10 5 40 ]
+                }
 
         "40490" ->
             Just (makeLiftarm 9 "40490.dat")
@@ -2100,7 +3369,39 @@ knownCatalogPart name =
             Just (makeLiftarm 11 "32525.dat")
 
         "32009" ->
-            Just (makeLiftarm 15 "32009.dat")
+            -- Technic liftarm 3 x 7 bent 45 double: the long arm along Z (axle
+            -- hole at z −160, pin holes z −140..−40), a 45° bend, and the short arm
+            -- along X (pin holes x 40, 60, axle hole x 80); all holes along Y. The
+            -- oblong slot in the bend is not modelled. Boxes: long arm, short arm,
+            -- two boxes over the bend.
+            let
+                hole i t ( x, z ) =
+                    [ technicAt (i * 3 + 1) t (vec3 x 0 z) (vec3 0 1 0)
+                    , technicAt (i * 3 + 2) t (vec3 x 10 z) (vec3 0 1 0)
+                    , technicAt (i * 3 + 3) t (vec3 x -10 z) (vec3 0 -1 0)
+                    ]
+
+                pinHole =
+                    TechnicPinFemale { length = 20 }
+
+                axleHole =
+                    TechnicAxleFemale { length = 20 }
+            in
+            Just
+                { part = "32009.dat"
+                , connections =
+                    List.concat
+                        (hole 0 axleHole ( 0, -160 )
+                            :: List.indexedMap (\i z -> hole (i + 1) pinHole ( 0, z )) [ -140, -120, -100, -80, -60, -40 ]
+                            ++ [ hole 7 pinHole ( 40, 0 ), hole 8 pinHole ( 60, 0 ), hole 9 axleHole ( 80, 0 ) ]
+                        )
+                , boundingBoxes =
+                    [ boxOf -10 -10 -170 10 10 -30
+                    , boxOf 30 -10 -10 90 10 10
+                    , boxOf 4 -10 -36 24 10 -16
+                    , boxOf 16 -10 -24 36 10 -4
+                    ]
+                }
 
         "32278" ->
             Just (makeLiftarm 15 "32278.dat")
@@ -2121,28 +3422,28 @@ knownCatalogPart name =
             Just (makeGear 15.0 20.0 "69778.dat")
 
         "94925" ->
+            -- Gear 16 tooth reinforced: one axle hole, body z ±10 (box at the pitch radius).
             Just (makeGear 20.0 20.0 "94925.dat")
 
         "32498" ->
-            Just (makeGear 45.0 20.0 "32498.dat")
-
-        "32072" ->
-            Just (makeGear 20.0 20.0 "32072.dat")
-
-        "3648" ->
+            -- Gear 36 tooth double bevel: centre axle hole, axle holes at (0, ±20)
+            -- and pin holes at (±20, 0), all along z (checked against the geometry).
             let
                 base =
-                    makeGear 30.0 20.0 "3648.dat"
+                    makeGear 45.0 20.0 "32498.dat"
 
-                pinHoles =
-                    makeGearPinHoles 10
-                        [ ( 10, 10 )
-                        , ( -10, 10 )
-                        , ( -10, -10 )
-                        , ( 10, -10 )
-                        ]
+                extraAxleHoles =
+                    [ ( 0, 20 ), ( 0, -20 ) ]
+                        |> List.indexedMap (\i ( x, y ) -> makeAxleHolePoints (10 + i * 3) 10.0 (vec3 x y 0))
+                        |> List.concat
             in
-            Just { base | connections = base.connections ++ pinHoles }
+            Just { base | connections = base.connections ++ extraAxleHoles ++ makeGearPinHoles 30 [ ( 20, 0 ), ( -20, 0 ) ] }
+
+        "32072" ->
+            -- Knob wheel: four knobs at radius 22 (tips at 30), z ±10. It meshes only
+            -- with another knob wheel on a crossing axle (Gear.Detect); the box stays
+            -- at the knob radius like other gears' pitch-radius boxes.
+            Just (makeGear 22.0 20.0 "32072.dat")
 
         "3648b" ->
             let
@@ -2194,11 +3495,9 @@ knownCatalogPart name =
             in
             Just { base | connections = base.connections ++ extraHoles ++ pinHoles }
 
-        "32198" ->
-            Just (makeGear 25.0 20.0 "32198.dat")
-
         "32198a" ->
-            Just (makeGear 25.0 20.0 "32198a.dat")
+            -- Bevel gear 20: body z −7..3
+            Just (makeGearSpan 25.0 { zMin = -7, zMax = 3 } { zMin = -7, zMax = 3 } "32198a.dat")
 
         "32269" ->
             Just (makeGear 25.0 20.0 "32269.dat")
@@ -2215,50 +3514,44 @@ knownCatalogPart name =
             Just (makeGearSpan 17.5 { zMin = -4.0, zMax = 3.0 } { zMin = -4.0, zMax = 0.0 } "4143.dat")
 
         "3650b" ->
-            Just (makeGear 30.0 20.0 "3650b.dat")
+            -- Gear 24 crown: hub z −8..12
+            Just (makeGearSpan 30.0 { zMin = -8, zMax = 12 } { zMin = -8, zMax = 12 } "3650b.dat")
 
         "3650c" ->
-            Just (makeGear 30.0 20.0 "3650c.dat")
-
-        "3650" ->
-            Just (makeGear 30.0 20.0 "3650.dat")
+            -- Gear 24 crown: hub z −8..12
+            Just (makeGearSpan 30.0 { zMin = -8, zMax = 12 } { zMin = -8, zMax = 12 } "3650c.dat")
 
         "18938" ->
+            -- Technic turntable 60 top: six one-sided pin holes along X in the two
+            -- side lugs, centred at x ±40 (x 30..50), y −20, z −20 / 0 / 20; each
+            -- hole has its centre and an entrance at each end (the makeTechnicBrick
+            -- triple)
             let
-                holes =
-                    [ 40.0, -40.0 ]
-                        |> List.indexedMap
-                            (\i x ->
-                                let
-                                    baseId =
-                                        1 + i * 3
-                                in
-                                [ { id = baseId
-                                  , connType = TechnicPinFemale { length = 20.0 }
-                                  , localPosition = vec3 x -10 0
-                                  , normal = vec3 0 -1 0
-                                  , tangent = vec3 0 0 1
-                                  }
-                                , { id = baseId + 1
-                                  , connType = TechnicPinFemale { length = 20.0 }
-                                  , localPosition = vec3 x -20 0
-                                  , normal = vec3 0 -1 0
-                                  , tangent = vec3 0 0 1
-                                  }
-                                , { id = baseId + 2
-                                  , connType = TechnicPinFemale { length = 20.0 }
-                                  , localPosition = vec3 x 0 0
-                                  , normal = vec3 0 1 0
-                                  , tangent = vec3 0 0 1
-                                  }
-                                ]
-                            )
-                        |> List.concat
+                hole i ( x, z ) =
+                    let
+                        s =
+                            if x > 0 then
+                                1
+
+                            else
+                                -1
+                    in
+                    [ technicAt (i * 3 + 1) (TechnicPinFemale { length = 20 }) (vec3 x -20 z) (vec3 s 0 0)
+                    , technicAt (i * 3 + 2) (TechnicPinFemale { length = 20 }) (vec3 (x + 10 * s) -20 z) (vec3 s 0 0)
+                    , technicAt (i * 3 + 3) (TechnicPinFemale { length = 20 }) (vec3 (x - 10 * s) -20 z) (vec3 -s 0 0)
+                    ]
             in
             Just
                 { part = "18938.dat"
-                , connections = holes
-                , boundingBoxes = [ { min = vec3 -77 -20 -77, max = vec3 77 0 77 } ]
+                , connections =
+                    -- the turntable pivot about Y at the origin (its base 18939 is not
+                    -- curated; the point is harmless until it is)
+                    hingeAt 60 (TurntableTop Technic60) (vec3 0 0 0) (vec3 0 1 0) (vec3 1 0 0)
+                        :: List.concat
+                            (List.indexedMap hole
+                                [ ( 40, -20 ), ( 40, 0 ), ( 40, 20 ), ( -40, -20 ), ( -40, 0 ), ( -40, 20 ) ]
+                            )
+                , boundingBoxes = [ boxOf -77 -30 -77 77 10 77 ]
                 }
 
         "4716" ->
@@ -2331,7 +3624,8 @@ knownCatalogPart name =
                       }
                     ]
                 , boundingBoxes =
-                    [ { min = vec3 -30 -4 -4, max = vec3 34 4 4 } ]
+                    -- the stud's collar is ±8 across; the box ends at the stud's tip
+                    [ boxOf -30 -8 -8 34 8 8 ]
                 }
 
         "3713" ->
@@ -2340,14 +3634,8 @@ knownCatalogPart name =
         "6590" ->
             Just (makeGear 9.0 20.0 "6590.dat")
 
-        "4265c" ->
-            Just (makeGear 9.0 10.0 "4265c.dat")
-
-        "32123" ->
-            Just (makeGear 9.0 10.0 "4265c.dat")
-
         "32123a" ->
-            Just (makeGear 9.0 10.0 "4265c.dat")
+            Just (makeGear 9.0 10.0 "32123a.dat")
 
         "2780" ->
             -- Technic Pin with Friction
@@ -2360,10 +3648,6 @@ knownCatalogPart name =
         "6558" ->
             -- Technic Pin 3L with Friction Ridges
             Just (makeTechnicPin 15.0 True "6558.dat")
-
-        "32556" ->
-            -- Technic Pin 3L without Friction
-            Just (makeTechnicPin 15.0 False "32556.dat")
 
         "32556a" ->
             Just (makeTechnicPin 15.0 False "32556a.dat")
@@ -2431,17 +3715,17 @@ knownCatalogPart name =
                       }
                     ]
                 , boundingBoxes =
-                    [ { min = vec3 -40 -8 -8, max = vec3 30 8 8 } ]
+                    [ boxOf -30 -8 -8 30 8 8 ]
                 }
 
         "4274" ->
-            -- Technic Pin 1/2 with Stud
+            -- Technic Pin 1/2 with Stud: plain pin (connect.dat, no friction ridges); the pin runs x −20..0
             Just
                 { part = "4274.dat"
                 , connections =
                     [ { id = 1
-                      , connType = TechnicPinMale { length = 10.0, friction = True }
-                      , localPosition = vec3 -5 0 0
+                      , connType = TechnicPinMale { length = 20.0, friction = False }
+                      , localPosition = vec3 -10 0 0
                       , normal = vec3 -1 0 0
                       , tangent = vec3 0 1 0
                       }
@@ -2453,17 +3737,17 @@ knownCatalogPart name =
                       }
                     ]
                 , boundingBoxes =
-                    [ { min = vec3 -10 -8 -8, max = vec3 4 8 8 } ]
+                    [ boxOf -20 -8 -8 4 8 8 ]
                 }
 
         "89678" ->
-            -- Technic Pin 1/2 with Friction
+            -- Technic Pin 1/2 with Friction; the pin runs x −20..0
             Just
                 { part = "89678.dat"
                 , connections =
                     [ { id = 1
-                      , connType = TechnicPinMale { length = 10.0, friction = True }
-                      , localPosition = vec3 -5 0 0
+                      , connType = TechnicPinMale { length = 20.0, friction = True }
+                      , localPosition = vec3 -10 0 0
                       , normal = vec3 -1 0 0
                       , tangent = vec3 0 1 0
                       }
@@ -2475,7 +3759,7 @@ knownCatalogPart name =
                       }
                     ]
                 , boundingBoxes =
-                    [ { min = vec3 -10 -8 -8, max = vec3 4 8 8 } ]
+                    [ boxOf -20 -8 -8 4 8 8 ]
                 }
 
         "2711" ->
@@ -2515,17 +3799,19 @@ knownCatalogPart name =
             Just
                 { part = "32125.dat"
                 , connections =
-                    [ studAt 1 (vec3 0 0 30)
+                    -- two studs per blade at 20 and 40 LDU from the hub; the
+                    -- underside posts sit between them (30 LDU)
+                    [ studAt 1 (vec3 0 0 20)
                     , studAt 2 (vec3 0 0 40)
-                    , studAt 3 (vec3 25.98 0 -15)
+                    , studAt 3 (vec3 17.32 0 -10)
                     , studAt 4 (vec3 34.64 0 -20)
-                    , studAt 5 (vec3 -25.98 0 -15)
+                    , studAt 5 (vec3 -17.32 0 -10)
                     , studAt 6 (vec3 -34.64 0 -20)
-                    , antiStudAt 100 (vec3 0 8 30)
+                    , antiStudAt 100 (vec3 0 8 20)
                     , antiStudAt 101 (vec3 0 8 40)
-                    , antiStudAt 102 (vec3 25.98 8 -15)
+                    , antiStudAt 102 (vec3 17.32 8 -10)
                     , antiStudAt 103 (vec3 34.64 8 -20)
-                    , antiStudAt 104 (vec3 -25.98 8 -15)
+                    , antiStudAt 104 (vec3 -17.32 8 -10)
                     , antiStudAt 105 (vec3 -34.64 8 -20)
                     , { id = 200
                       , connType = TechnicAxleFemale { length = 8.0 }
@@ -2547,7 +3833,7 @@ knownCatalogPart name =
                       }
                     ]
                 , boundingBoxes =
-                    [ { min = vec3 -50 -4 -50, max = vec3 50 8 50 } ]
+                    [ boxOf -45 -4 -30 45 8 50 ]
                 }
 
         "99009" ->
@@ -2561,9 +3847,12 @@ knownCatalogPart name =
             in
             Just
                 { part = "99009.dat"
-                , connections = pinHoles
+                , connections =
+                    -- the top (99010) turns on it about Y; mated halves share an origin
+                    hingeAt 60 (TurntableBase Technic28) (vec3 0 0 0) (vec3 0 -1 0) (vec3 1 0 0) :: pinHoles
                 , boundingBoxes =
-                    [ { min = vec3 -35 -4 -35, max = vec3 35 24 35 } ]
+                    -- the geometry's faces (no teeth at the bottom)
+                    [ boxOf -29 -4 -27 29 29 27 ]
                 }
 
         "99010" ->
@@ -2577,13 +3866,12 @@ knownCatalogPart name =
             in
             Just
                 { part = "99010.dat"
-                , connections = pinHoles
+                , connections = hingeAt 60 (TurntableTop Technic28) (vec3 0 0 0) (vec3 0 1 0) (vec3 1 0 0) :: pinHoles
                 , boundingBoxes =
-                    [ { min = vec3 -35 -24 -35, max = vec3 35 4 35 } ]
+                    -- pitch radius across, the geometry's Y extent (Health exempts
+                    -- the 99009 / 99010 pair)
+                    [ boxOf -35 -29 -35 35 10 35 ]
                 }
-
-        "4085" ->
-            Just (makeClipPlate "4085.dat")
 
         "4085c" ->
             Just (makeClipPlate "4085c.dat")
@@ -2735,9 +4023,6 @@ knownCatalogPart name =
                 , boundingBoxes = [ { min = vec3 -20 -4 -10, max = vec3 20 16 30 } ]
                 }
 
-        "3070" ->
-            Just (makeTile 1 1 "3070.dat")
-
         "3070a" ->
             Just (makeTile 1 1 "3070a.dat")
 
@@ -2758,11 +4043,12 @@ knownCatalogPart name =
             Just (makeTile 1 1 "24246.dat")
 
         "39739" ->
-            -- Tile 1 x 1 Heart
-            Just (makeTile 1 1 "39739.dat")
-
-        "3069" ->
-            Just (makeTile 2 1 "3069.dat")
+            -- Tile 1 x 1 Heart: the lobes reach −13 on X and +13 on Z
+            let
+                t =
+                    makeTile 1 1 "39739.dat"
+            in
+            Just { t | boundingBoxes = [ boxOf -13 0 -10.1 10.1 8 13 ] }
 
         "3069a" ->
             Just (makeTile 2 1 "3069a.dat")
@@ -2771,18 +4057,12 @@ knownCatalogPart name =
             -- Tile 1 x 2 with Groove
             Just (makeTile 2 1 "3069b.dat")
 
-        "2412" ->
-            Just (makeTile 2 1 "2412.dat")
-
         "2412a" ->
             Just (makeTile 2 1 "2412a.dat")
 
         "2412b" ->
             -- Tile 1 x 2 Grille with Groove
             Just (makeTile 2 1 "2412b.dat")
-
-        "3068" ->
-            Just (makeTile 2 2 "3068.dat")
 
         "3068a" ->
             Just (makeTile 2 2 "3068a.dat")
@@ -2802,10 +4082,6 @@ knownCatalogPart name =
         "87079" ->
             -- Tile 2 x 4 with Groove
             Just (makeTile 4 2 "87079.dat")
-
-        "3040" ->
-            -- Slope Brick 45 2 x 1
-            Just (makeSlope 1 2 24 "3040.dat")
 
         "3040a" ->
             Just (makeSlope 1 2 24 "3040a.dat")
@@ -2845,7 +4121,7 @@ knownCatalogPart name =
 
                 ball =
                     { id = 50
-                    , connType = BallMale
+                    , connType = BallMale Joint8
                     , localPosition = vec3 0 4 -20
                     , normal = vec3 0 0 -1
                     , tangent = vec3 1 0 0
@@ -2859,73 +4135,60 @@ knownCatalogPart name =
                 base =
                     makeBrick 2 1 8 "14418.dat"
 
+                -- joint8socket1 at (30, 4, 0): the ball centre, opening toward +X
                 socket =
                     { id = 50
-                    , connType = BallSocketFemale
-                    , localPosition = vec3 0 4 -20
-                    , normal = vec3 0 0 -1
-                    , tangent = vec3 1 0 0
+                    , connType = BallSocketFemale Joint8
+                    , localPosition = vec3 30 4 0
+                    , normal = vec3 1 0 0
+                    , tangent = vec3 0 1 0
                     }
             in
             Just { base | connections = socket :: base.connections }
 
+        -- Wheels and tyres, measured from the LDraw geometry: rim radius and Z span,
+        -- the hub hole where the geometry has one, and each tyre's bore = the
+        -- radius of the rims it fits (its inner lip grips the rim's groove).
         "4624" ->
-            Just (makeWheelRim False 10.0 16.0 16.0 "4624.dat")
+            -- Wheel-pin hole r4 at z -2..8, open toward +Z (closed at z -5)
+            Just (wheelRim 10 -8 8 16 [ technicAt 1 (TechnicPinFemale { length = 10 }) (vec3 0 0 3) (vec3 0 0 1) ] "4624.dat")
 
         "3641" ->
-            Just (makeTire 8.0 18.0 16.0 16.0 "3641.dat")
+            Just (makeTire 16.0 18.0 10.0 16.0 "3641.dat")
 
         "6014b" ->
-            Just (makeWheelRim False 13.5 24.0 27.0 (clean ++ ".dat"))
-
-        "6014" ->
-            Just (makeWheelRim False 13.5 24.0 27.0 (clean ++ ".dat"))
+            Just (rim6014 "6014b.dat")
 
         "6015" ->
-            Just (makeTire 12.5 24.8 28.0 27.0 "6015.dat")
+            Just (makeTire 28.0 25.0 13.0 27.0 "6015.dat")
 
         "56890" ->
-            Just (makeTire 12.5 30.0 28.0 27.0 "56890.dat")
+            Just (makeTire 28.0 30.0 13.0 27.0 "56890.dat")
 
         "42610" ->
-            Just (makeWheelRim False 14.0 20.0 27.0 "42610.dat")
+            -- r6 pin hole through the hub, z -8..8
+            Just (wheelRim 14 -10 10 27 [ technicAt 1 (TechnicPinFemale { length = 16 }) (vec3 0 0 0) (vec3 0 0 1) ] "42610.dat")
 
         "50951" ->
-            Just (makeTire 12.0 19.0 16.0 27.0 (clean ++ ".dat"))
-
-        "50945" ->
-            Just (makeTire 12.0 19.0 16.0 27.0 (clean ++ ".dat"))
+            Just (makeTire 16.0 19.0 14.0 27.0 "50951.dat")
 
         "55982" ->
-            Just (makeWheelRim True 21.0 34.0 42.0 "55982.dat")
+            -- Axle hole z 0..20
+            Just (wheelRim 21 -17 20 42 (makeAxleHolePoints 1 10.0 (vec3 0 0 10)) "55982.dat")
 
         "55981" ->
-            Just (makeWheelRim False 21.0 34.0 42.0 "55981.dat")
+            -- The LDraw file ("Needs Work") draws no hub hole; the pin hole is kept
+            Just (wheelRim 21 -20 20 42 [ technicAt 1 (TechnicPinFemale { length = 21 }) (vec3 0 0 -10) (vec3 0 0 1) ] "55981.dat")
 
         "56891" ->
-            Just (makeTire 20.0 37.0 35.0 42.0 "56891.dat")
+            Just (spanZ -28 17 (makeTire 45.0 46.0 21.0 42.0 "56891.dat"))
 
         "56145" ->
-            let
-                baseRim =
-                    makeWheelRim True 38.0 44.0 75.0 "56145.dat"
-            in
-            Just
-                { baseRim
-                    | connections =
-                        baseRim.connections
-                            ++ makeGearPinHoles 200
-                                [ ( 0, 20 )
-                                , ( 0, -20 )
-                                , ( 17.32, 10 )
-                                , ( -17.32, 10 )
-                                , ( 17.32, -10 )
-                                , ( -17.32, -10 )
-                                ]
-                }
+            -- Axle hole z -20..0 (axl3hole); the geometry has no pin holes
+            Just (wheelRim 38 -25 25 75 (makeAxleHolePoints 1 10.0 (vec3 0 0 -10)) "56145.dat")
 
         "44309" ->
-            Just (makeTire 34.0 54.0 56.0 75.0 "44309.dat")
+            Just (makeTire 54.0 54.0 38.0 75.0 "44309.dat")
 
         "4600" ->
             let
@@ -3024,39 +4287,38 @@ knownCatalogPart name =
                 }
 
         "1846" ->
+            -- Car mudguard 4 x 3 x 1.667: centre 1 x 2 block (studs at Y 0, stud3
+            -- post at (0, 32, 0) so anti-studs only beside it), side steps x ±20..40
+            -- Y 20..40 with studs at Y 24 (no tubes under them), arch z -50..-10
+            -- (top slab Y 0..8, legs |x| 32..40 down to Y 40). Lowest level first.
             Just
-                { part = "1846.dat"
-                , connections =
-                    [ studAt 1 (vec3 -10 0 0)
-                    , studAt 2 (vec3 10 0 0)
-                    , studAt 3 (vec3 -30 24 0)
-                    , studAt 4 (vec3 30 24 0)
-                    , antiStudAt 10 (vec3 -10 32 0)
-                    , antiStudAt 11 (vec3 0 32 0)
-                    , antiStudAt 12 (vec3 10 32 0)
-                    , antiStudAt 13 (vec3 -30 40 0)
-                    , antiStudAt 14 (vec3 30 40 0)
-                    , antiStudAt 15 (vec3 -30 40 -40)
-                    , antiStudAt 16 (vec3 30 40 -40)
+                (makePart "1846.dat"
+                    [ vec3 -10 0 0, vec3 10 0 0, vec3 -30 24 0, vec3 30 24 0 ]
+                    [ vec3 -10 32 0, vec3 10 32 0 ]
+                    [ boxOf -40 20 -10 -20 40 10
+                    , boxOf 20 20 -10 40 40 10
+                    , boxOf -20 -4 -10 20 32 10
+                    , boxOf -40 0 -50 40 8 -10
+                    , boxOf -40 8 -50 -32 40 -10
+                    , boxOf 32 8 -50 40 40 -10
                     ]
-                , boundingBoxes = [ { min = vec3 -40 -4 -10, max = vec3 40 32 10 } ]
-                }
+                )
 
         "50745" ->
+            -- Car mudguard 4 x 2.5 x 2: 2 x 2 stud block (x, z ±20, Y 0..24, stud3
+            -- post at (0, 24, 10) so anti-studs only beside it) and an arch wall at
+            -- z -28..-20 (centre (0, 29), crown Y -8..1, legs |x| 28..40 to Y 40).
+            -- Lowest level first.
             Just
-                { part = "50745.dat"
-                , connections =
-                    [ studAt 1 (vec3 -30 0 10)
-                    , studAt 2 (vec3 -10 0 10)
-                    , studAt 3 (vec3 10 0 10)
-                    , studAt 4 (vec3 30 0 10)
-                    , antiStudAt 10 (vec3 -30 24 10)
-                    , antiStudAt 11 (vec3 -10 24 10)
-                    , antiStudAt 12 (vec3 10 24 10)
-                    , antiStudAt 13 (vec3 30 24 10)
+                (makePart "50745.dat"
+                    grid2x2Studs
+                    [ vec3 -10 24 10, vec3 10 24 10 ]
+                    [ boxOf -40 1 -28 -28 40 -20
+                    , boxOf 28 1 -28 40 40 -20
+                    , boxOf -20 -4 -20 20 24 20
+                    , boxOf -40 -8 -28 40 1 -20
                     ]
-                , boundingBoxes = [ { min = vec3 -40 -4 0, max = vec3 40 24 20 } ]
-                }
+                )
 
         "2352" ->
             Just (makeSlope 4 2 72 "2352.dat")
@@ -3078,39 +4340,20 @@ knownCatalogPart name =
                 }
 
         "3829c01" ->
-            Just
-                { part = "3829c01.dat"
-                , connections =
-                    [ antiStudAt 1 (vec3 -10 8 0)
-                    , antiStudAt 2 (vec3 10 8 0)
-                    , antiStudAt 3 (vec3 0 8 0)
-                    ]
-                , boundingBoxes = [ { min = vec3 -20 -38 -10, max = vec3 20 8 10 } ]
-                }
-
-        "3829" ->
-            Just
-                { part = "3829c01.dat"
-                , connections =
-                    [ antiStudAt 1 (vec3 -10 8 0)
-                    , antiStudAt 2 (vec3 10 8 0)
-                    , antiStudAt 3 (vec3 0 8 0)
-                    ]
-                , boundingBoxes = [ { min = vec3 -20 -38 -10, max = vec3 20 8 10 } ]
-                }
+            Just (steeringStand "3829c01.dat")
 
         -- ── Microscale, slopes and inverted slopes ─────────────────────
         -- Measured from the LDraw part files (kulits tree). New entries keep a
         -- single envelope box first (it sets drag collisions and where a freshly
         -- added part rests); only 15070's tooth and 4022's beam add a second box.
         "3941" ->
-            -- Brick 2 x 2 round (the axle hole is left out on purpose: a Technic
-            -- point would turn off Health's stud rules)
-            Just (makeBrick 2 2 24 "3941.dat")
+            -- Brick 2 x 2 round: axle hole through the centre (Y 0..20); vertical
+            -- Technic points keep Health's stud rule on
+            Just (withConnections (verticalAxleHole 300 10 20) (makeBrick 2 2 24 "3941.dat"))
 
         "4032b" ->
-            -- Plate 2 x 2 round (axle hole left out, as for 3941)
-            Just (makeBrick 2 2 8 "4032b.dat")
+            -- Plate 2 x 2 round: axle hole through the top (Y 0..4)
+            Just (withConnections (verticalAxleHole 300 2 4) (makeBrick 2 2 8 "4032b.dat"))
 
         "3811" ->
             -- Baseplate 32 x 32: 1024 studs, no anti-studs
@@ -3136,27 +4379,72 @@ knownCatalogPart name =
             -- Slope 31 1 x 2 x 2/3 (cheese slope): origin at the bottom
             Just (makePart "85984.dat" [] [ vec3 -10 0 0, vec3 10 0 0 ] [ boxOf -20 -16 -10 20 0 10 ])
 
+        -- Curved slopes whose underside steps (11477, 15068, 93273, 50950, 61678):
+        -- one box per underside level, the lowest first, so each anti-stud sits
+        -- at its box's bottom (verified against the geometry's step walls).
         "11477" ->
-            -- Slope curved 2 x 1: origin at the bottom; only the bottom-level
-            -- anti-stud is modelled (the notch at (0, −8, 10) is left out)
-            Just (makePart "11477.dat" [] [ vec3 0 0 -10 ] [ boxOf -10 -16 -20 10 0 20 ])
+            -- Slope curved 2 x 1: origin at the bottom; the high end's underside is
+            -- a plate-high recess (rim Y −8, ceiling Y −12) that takes a stud too
+            Just (makePart "11477.dat" [] [ vec3 0 0 -10, vec3 0 -8 10 ] [ boxOf -10 -16 -20 10 0 0, boxOf -10 -16 0 10 -8 20 ])
 
         "15068" ->
-            -- Slope curved 2 x 2 x 2/3: origin at the bottom, notch at Y −8 left out
-            Just (makePart "15068.dat" [] [ vec3 -10 0 -10, vec3 10 0 -10 ] [ boxOf -20 -16 -20 20 0 20 ])
+            -- Slope curved 2 x 2 x 2/3: origin at the bottom; the front half is a
+            -- plate-high recess (underside post at (0, −8, 10)) that takes studs at Y −8
+            Just (makePart "15068.dat" [] [ vec3 -10 0 -10, vec3 10 0 -10, vec3 -10 -8 10, vec3 10 -8 10 ] [ boxOf -20 -16 -20 20 0 0, boxOf -20 -16 0 20 -8 20 ])
 
         "93273" ->
             -- Slope curved 4 x 1 double: origin at the bottom, the ends sit on studs,
-            -- the middle notch at Y −8 is left out
-            Just (makePart "93273.dat" [] [ vec3 0 0 -30, vec3 0 0 30 ] [ boxOf -10 -16 -40 10 0 40 ])
+            -- the middle is a plate-high recess (post at (0, −8, 0)) taking studs at Y −8
+            Just (makePart "93273.dat" [] [ vec3 0 0 -30, vec3 0 -8 -10, vec3 0 -8 10, vec3 0 0 30 ] [ boxOf -10 -16 -40 10 0 -20, boxOf -10 -16 -20 10 -8 20, boxOf -10 -16 20 10 0 40 ])
 
         "50950" ->
-            -- Slope curved 3 x 1: origin at the top, no studs; notch at (0, 16, 20) left out
-            Just (makePart "50950.dat" [] [ vec3 0 24 -20, vec3 0 24 0 ] [ boxOf -10 0 -30 10 24 30 ])
+            -- Slope curved 3 x 1: origin at the top, no studs; the low end's underside
+            -- (rim Y 16, inner walls x ±6) takes a stud at (0, 16, 20)
+            Just (makePart "50950.dat" [] [ vec3 0 24 -20, vec3 0 24 0, vec3 0 16 20 ] [ boxOf -10 0 -30 10 24 10, boxOf -10 0 10 10 16 30 ])
 
         "61678" ->
-            -- Slope curved 4 x 1: origin at the top, no studs; notches at Y 16 / 8 left out
-            Just (makePart "61678.dat" [] [ vec3 0 24 -30, vec3 0 24 -10 ] [ boxOf -10 0 -40 10 24 40 ])
+            -- Slope curved 4 x 1: origin at the top, no studs; the lower half's
+            -- underside steps up: a recess at Y 16 (z 0..16, inner walls x ±6) and a
+            -- 4 LDU deep cavity at Y 8 (box5 z 20..36) each take a stud
+            Just (makePart "61678.dat" [] [ vec3 0 24 -30, vec3 0 24 -10, vec3 0 16 10, vec3 0 8 30 ] [ boxOf -10 0 -40 10 24 0, boxOf -10 0 0 10 16 20, boxOf -10 0 20 10 8 40 ])
+
+        "13547" ->
+            -- Slope curved 4 x 1 inverted: studs at Y 8 (z 0, −20), hollow studs at
+            -- Y 0 (z −40, −60); one anti-stud = the plate end's cavity (rim Y 16,
+            -- ceiling Y 11, inner walls x ±6). The underside curves from Y 24 at
+            -- z −10 up to Y 2 at z −67. Boxes: the studded part over the curve's
+            -- low end (it reaches the bottom), the hollow-stud end, the plate end.
+            -- The hollow studs hold bars: z −40's bore runs down to Y 13, z −60's is
+            -- the stud only.
+            Just
+                (withConnections
+                    [ barHoleAt 40 (vec3 0 9 -40) (vec3 0 -1 0), barHoleAt 41 (vec3 0 -4 -60) (vec3 0 -1 0) ]
+                    (makePart "13547.dat"
+                        [ vec3 0 8 0, vec3 0 8 -20, vec3 0 0 -40, vec3 0 0 -60 ]
+                        [ vec3 0 16 0 ]
+                        [ boxOf -10 4 -30 10 24 -10, boxOf -10 -4 -70 10 22 -30, boxOf -10 4 -10 10 16 10 ]
+                    )
+                )
+
+        "41769a" ->
+            -- Wedge plate 4 x 2 right: studs and anti-studs on the x = 10 column
+            -- only; the underside's taper wall (inner face x ≈ −8 at z 10, ≈ −13.4
+            -- at z 30) leaves no room for a stud on the x = −10 column
+            Just
+                (makePart "41769a.dat"
+                    (List.map (\z -> vec3 10 0 z) (centeredPitch 4))
+                    (List.map (\z -> vec3 10 8 z) (centeredPitch 4))
+                    [ boxOf -20 -4 -40 20 8 40 ]
+                )
+
+        "41770a" ->
+            -- Wedge plate 4 x 2 left: mirror of 41769a
+            Just
+                (makePart "41770a.dat"
+                    (List.map (\z -> vec3 -10 0 z) (centeredPitch 4))
+                    (List.map (\z -> vec3 -10 8 z) (centeredPitch 4))
+                    [ boxOf -20 -4 -40 20 8 40 ]
+                )
 
         "3665b" ->
             -- Slope 45 2 x 1 inverted
@@ -3167,13 +4455,22 @@ knownCatalogPart name =
             Just (makeInvertedSlope 2 2 "3660b.dat")
 
         "3747b" ->
-            -- Slope 33 3 x 2 inverted
-            Just (makeInvertedSlope 2 3 "3747b.dat")
+            -- Slope 33 3 x 2 inverted: the middle row's hollow studs have bores down
+            -- to Y 14 that hold bars
+            Just
+                (withConnections
+                    [ barHoleAt 40 (vec3 -10 10 -20) (vec3 0 -1 0), barHoleAt 41 (vec3 10 10 -20) (vec3 0 -1 0) ]
+                    (makeInvertedSlope 2 3 "3747b.dat")
+                )
 
         "24201" ->
-            -- Slope curved 2 x 1 inverted: two hollow studs, the front one a plate
-            -- lower; the underside has no flat face, so no anti-studs
-            Just (makePart "24201.dat" [ vec3 0 0 0, vec3 0 8 20 ] [] [ boxOf -10 -4 -10 10 16 30 ])
+            -- Slope curved 2 x 1 inverted: two hollow studs (each holds a bar end), the
+            -- front one a plate lower; the underside has no flat face, so no anti-studs
+            Just
+                (withConnections
+                    [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0), barHoleAt 41 (vec3 0 4 20) (vec3 0 -1 0) ]
+                    (makePart "24201.dat" [ vec3 0 0 0, vec3 0 8 20 ] [] [ boxOf -10 -4 -10 10 16 30 ])
+                )
 
         "98283" ->
             -- Brick 1 x 2 with masonry profile
@@ -3224,8 +4521,9 @@ knownCatalogPart name =
                 )
 
         "4589" ->
-            -- Cone 1 x 1 (axle hole not modelled)
-            Just (makeBrick 1 1 24 "4589.dat")
+            -- Cone 1 x 1: the hollow stud's bore (Y −4..12) holds a bar (its end point 4
+            -- LDU above the bore's floor), an axle hole below it (Y 12..18)
+            Just (withConnections (barHoleAt 40 (vec3 0 8 0) (vec3 0 -1 0) :: verticalAxleHole 300 15 6) (makeBrick 1 1 24 "4589.dat"))
 
         "3942c" ->
             -- Cone 2 x 2 x 2: one centre top stud, no centre anti-stud
@@ -3237,17 +4535,18 @@ knownCatalogPart name =
                 )
 
         "4740" ->
-            -- Dish 2 x 2 inverted: one centre top stud, one centre anti-stud
+            -- Dish 2 x 2 inverted: one centre top stud; the centre tube takes a
+            -- stud inside it and the four cells round it
             Just
                 (makePart "4740.dat"
                     [ vec3 0 0 0 ]
-                    [ vec3 0 8 0 ]
+                    (vec3 0 8 0 :: grid2x2At 8)
                     [ boxOf -20 -4 -20 20 8 20 ]
                 )
 
         "43888" ->
-            -- Brick 1 x 1 x 6 round pillar
-            Just (makeBrick 1 1 144 "43888.dat")
+            -- Brick 1 x 1 x 6 round pillar (the hollow stud holds a bar end)
+            Just (withConnections [ barHoleAt 40 (vec3 0 -4 0) (vec3 0 -1 0) ] (makeBrick 1 1 144 "43888.dat"))
 
         "87994" ->
             -- Bar 3L
@@ -3282,20 +4581,25 @@ knownCatalogPart name =
             Just { plate | boundingBoxes = plate.boundingBoxes ++ [ boxOf -10 0 -18 10 24 -10 ] }
 
         "33291" ->
-            -- Plate 1 x 1 round with flower petals (petals r12 Y 0..3 left out of the box)
-            Just (makeBrick 1 1 8 "33291.dat")
+            -- Plate 1 x 1 round with flower petals: the petals (r12, Y 0..3) are a
+            -- second box, like 15070's tooth
+            let
+                plate =
+                    makeBrick 1 1 8 "33291.dat"
+            in
+            Just { plate | boundingBoxes = plate.boundingBoxes ++ [ boxOf -12 0 -12 12 3 12 ] }
 
         "32607" ->
             -- Plant plate 1 x 1 with leaves (leaves inside the box)
             Just (makePart "32607.dat" [ vec3 0 0 0 ] [ vec3 0 8 0 ] [ boxOf -10 -4 -26 28 8 10 ])
 
         "2423" ->
-            -- Plant leaves 4 x 3: six leaf studs, a stud tube under the centre and
-            -- under the far leaf tip; the 3-LDU leaves are boxed to Y 8
+            -- Plant leaves 4 x 3: six leaf studs and one stud tube, under the centre
+            -- (the far leaf tip has none); the 3-LDU leaves are boxed to Y 8
             Just
                 (makePart "2423.dat"
                     [ vec3 0 0 0, vec3 -20 0 -20, vec3 20 0 -20, vec3 -20 0 -40, vec3 20 0 -40, vec3 0 0 -60 ]
-                    [ vec3 0 8 0, vec3 0 8 -60 ]
+                    [ vec3 0 8 0 ]
                     [ boxOf -26 -4 -68 26 8 10 ]
                 )
 
@@ -3373,8 +4677,9 @@ knownCatalogPart name =
             Just (makeBrick 2 1 72 "60593.dat")
 
         "59900" ->
-            -- Cone 1 x 1 with top groove (axle holes not modelled)
-            Just (makeBrick 1 1 24 "59900.dat")
+            -- Cone 1 x 1 with top groove: the hollow stud's bore (Y −4..8) holds a bar,
+            -- an axle hole below it (Y 8..18)
+            Just (withConnections (barHoleAt 40 (vec3 0 4 0) (vec3 0 -1 0) :: verticalAxleHole 300 13 10) (makeBrick 1 1 24 "59900.dat"))
 
         "4286" ->
             Just (makeSlope 1 3 24 "4286.dat")
@@ -3439,12 +4744,14 @@ knownCatalogPart name =
                 )
 
         "2489" ->
-            -- Barrel 2 x 2 x 1.67: open top, anti-studs underneath
+            -- Barrel 2 x 2 x 1.67: open top, anti-studs underneath, a short axle
+            -- hole in the bottom (Y 32..36)
             Just
                 (makePart "2489.dat"
                     []
                     [ vec3 -10 40 -10, vec3 10 40 -10, vec3 -10 40 10, vec3 10 40 10 ]
                     [ boxOf -20 -4 -20 20 40 20 ]
+                    |> withConnections (verticalAxleHole 300 34 4)
                 )
 
         "35442" ->
@@ -3475,21 +4782,29 @@ knownCatalogPart name =
                 )
 
         "3680" ->
-            -- Turntable 2 x 2 base
-            Just (makePart "3680.dat" [] (grid2x2At 8) [ boxOf -20 0 -20 20 8 20 ])
+            -- Turntable 2 x 2 base: an r17.5 recess (y 0..4) with a centre hole for
+            -- the top's snap post; pivot point on the recess floor (0, 4, 0), facing up
+            Just
+                (withConnections [ hingeAt 60 (TurntableBase Plate2x2) (vec3 0 4 0) (vec3 0 -1 0) (vec3 1 0 0) ]
+                    (makePart "3680.dat" [] (grid2x2At 8) [ boxOf -20 0 -20 20 8 20 ])
+                )
 
         "4459" ->
             Just (makeTechnicPin 10 True "4459.dat")
 
         "87083" ->
-            Just (makeAxle 4 "87083.dat")
+            -- Axle 4 with stop
+            Just (makeAxleWithStop 4 "87083.dat")
 
         "55013" ->
-            Just (makeAxle 8 "55013.dat")
+            -- Axle 8 with stop
+            Just (makeAxleWithStop 8 "55013.dat")
 
         -- Clips (the held bar's centre, normal along the bar; clip rings stay outside the boxes)
         "4081b" ->
-            Just (withConnections [ clipAt 20 (vec3 0 2 -20) (vec3 1 0 0) ] (makeBrick 1 1 8 "4081b.dat"))
+            -- Plate 1 x 1 with light attachment, thick ring: the closed ring's r4 bore
+            -- (x −4..4 at (0, 2, −20)) holds a bar pushed through it along X
+            Just (withConnections [ barHoleAt 40 (vec3 0 2 -20) (vec3 1 0 0) ] (makeBrick 1 1 8 "4081b.dat"))
 
         "63868" ->
             Just (withConnections [ clipAt 20 (vec3 30 2 0) (vec3 0 0 1) ] (makeBrick 2 1 8 "63868.dat"))
@@ -3519,7 +4834,8 @@ knownCatalogPart name =
         -- Inferred or simplified layouts (to verify in Studio)
         "6005" ->
             -- Arch 1 x 3 x 2 with curved top: stud on the low end, the anti-stud
-            -- under its ledge at Y 16 is a guess
+            -- under its ledge at Y 16 (box5 cavity Y 12..16, inner walls x ±6) is
+            -- verified against the geometry
             Just
                 (makePart "6005.dat"
                     [ vec3 0 8 0 ]
@@ -3540,8 +4856,22 @@ knownCatalogPart name =
             Just { plate | boundingBoxes = [ boxOf -20 -4 -19 20 8 10 ] }
 
         "92013" ->
-            -- Brick 2 x 2 with ball socket: brick body only, socket omitted
-            Just (makeBrick 2 2 24 "92013.dat")
+            -- Brick 2 x 2 with ball socket: the socket (type 3, a tow ball's) is
+            -- centred at (40, 10, 0) (its housing shell, s\92013s01, is r13 round
+            -- that point) and opens along +X; the housing is the second box.
+            -- Vertical axle hole through the centre (Y 0..16).
+            let
+                b =
+                    makeBrick 2 2 24 "92013.dat"
+            in
+            Just
+                { b
+                    | connections =
+                        b.connections
+                            ++ verticalAxleHole 300 8 16
+                            ++ [ technicAt 50 (BallSocketFemale Towball) (vec3 40 10 0) (vec3 1 0 0) ]
+                    , boundingBoxes = b.boundingBoxes ++ [ boxOf 20 0 -20 49.25 20 20 ]
+                }
 
         "4022" ->
             -- Train buffer beam: deck box first (its max Y carries the anti-studs),
@@ -3558,16 +4888,24 @@ knownCatalogPart name =
             Just (makeBrick 4 1 8 "4315.dat")
 
         "44570" ->
-            -- Hinge plate 3 x 4 locking (fingers omitted; the z +10 anti-stud row is inferred)
+            -- Hinge plate 3 x 4 locking. The tubes sit at z -20 (stud4 at x ±20, a
+            -- partial tube at x 0), so only the z -30 and -10 rows take a stud; the
+            -- z +10 row grips nothing. Two pairs of click fingers (clh4 at (±20, 2,
+            -- 26)) turn round pivots at (±20, 2, 30), axis X.
             let
                 positions =
                     List.concatMap (\x -> List.map (\z -> ( x, z )) [ 10, -10, -30 ]) (centeredPitch 4)
             in
             Just
-                (makePart "44570.dat"
-                    (List.map (\( x, z ) -> vec3 x 0 z) positions)
-                    (List.map (\( x, z ) -> vec3 x 8 z) positions)
-                    [ boxOf -40 -4 -40 40 8 20 ]
+                (withConnections
+                    [ hingeAt 60 (HingeFemale ClickHinge) (vec3 -20 2 30) (vec3 1 0 0) (vec3 0 0 -1)
+                    , hingeAt 61 (HingeFemale ClickHinge) (vec3 20 2 30) (vec3 1 0 0) (vec3 0 0 -1)
+                    ]
+                    (makePart "44570.dat"
+                        (List.map (\( x, z ) -> vec3 x 0 z) positions)
+                        (positions |> List.filter (\( _, z ) -> z < 0) |> List.map (\( x, z ) -> vec3 x 8 z))
+                        [ boxOf -40 -4 -40 40 8 20 ]
+                    )
                 )
 
         "32209" ->
@@ -3582,12 +4920,26 @@ knownCatalogPart name =
                 }
 
         "32235" ->
-            -- Axle flexible 19 (straight)
-            Just (makeAxle 19 "32235.dat")
+            -- Axle flexible 19 (straight): the axle cross runs only |x| ≤ 166, the
+            -- round ends (with their stud3a holes) carry no axle points
+            let
+                b =
+                    makeAxle 19 "32235.dat"
+            in
+            Just { b | connections = List.filter (\c -> abs (Vec3.getX c.localPosition) < 170) b.connections }
 
         "32054" ->
-            -- Pin long with stop bush
-            Just (makeTechnicPin 15 True "32054.dat")
+            -- Pin long with stop bush: friction pin x −10..30, the bush end
+            -- (x −30..−10) is an axle hole
+            Just
+                { part = "32054.dat"
+                , connections =
+                    [ technicAt 1 (TechnicPinMale { length = 20, friction = True }) (vec3 20 0 0) (vec3 1 0 0)
+                    , technicAt 2 (TechnicPinMale { length = 20, friction = True }) (vec3 0 0 0) (vec3 1 0 0)
+                    , technicAt 3 (TechnicAxleFemale { length = 20 }) (vec3 -20 0 0) (vec3 -1 0 0)
+                    ]
+                , boundingBoxes = [ boxOf -30 -9 -9 30 9 9 ]
+                }
 
         "15100" ->
             -- Pin with pin hole
@@ -3655,27 +5007,35 @@ knownCatalogPart name =
                 }
 
         "6628" ->
-            -- Pin towball with friction (towball omitted)
+            -- Pin towball with friction: the tow ball (8-8sphe r8) centred at (-10, 0, 0)
             Just
                 { part = "6628.dat"
-                , connections = [ technicAt 1 (TechnicPinMale { length = 20, friction = True }) (vec3 10 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicPinMale { length = 20, friction = True }) (vec3 10 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallMale Towball) (vec3 -10 0 0) (vec3 -1 0 0)
+                    ]
                 , boundingBoxes = [ boxOf -18 -8 -8 20 8 8 ]
                 }
 
         "2736" ->
-            -- Axle towball (towball omitted)
+            -- Axle towball: the tow ball (8-8sphe r8) centred at (-12, 0, 0)
             Just
                 { part = "2736.dat"
-                , connections = [ technicAt 1 (TechnicAxleMale { length = 17.5 }) (vec3 8.75 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicAxleMale { length = 17.5 }) (vec3 8.75 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallMale Towball) (vec3 -12 0 0) (vec3 -1 0 0)
+                    ]
                 , boundingBoxes = [ boxOf -20 -8 -8 17.5 8 8 ]
                 }
 
         "53585" ->
-            -- Technic ball joint with axle hole along Y
+            -- Technic ball joint with axle hole along Y: the Constraction ball (r12.8)
+            -- is centred at the origin
             Just
                 { part = "53585.dat"
                 , connections =
-                    [ technicAt 1 (TechnicAxleFemale { length = 15 }) (vec3 0 0 0) (vec3 0 1 0)
+                    [ technicAt 50 (BallMale Constraction) (vec3 0 0 0) (vec3 0 1 0)
+                    , technicAt 1 (TechnicAxleFemale { length = 15 }) (vec3 0 0 0) (vec3 0 1 0)
                     , technicAt 2 (TechnicAxleFemale { length = 15 }) (vec3 0 7.5 0) (vec3 0 1 0)
                     , technicAt 3 (TechnicAxleFemale { length = 15 }) (vec3 0 -7.5 0) (vec3 0 -1 0)
                     ]
@@ -3683,56 +5043,108 @@ knownCatalogPart name =
                 }
 
         "60176" ->
-            -- Constraction connector 3 x 2 with ball socket: axle hole along X (socket omitted)
+            -- Constraction connector 3 x 2 with ball socket: axle hole along X, a
+            -- second one along Y at z 20, and the socket (s\60176s02, inner r12.75)
+            -- centred at (0, 0, -20), open toward -Z
             Just
                 { part = "60176.dat"
-                , connections = [ technicAt 1 (TechnicAxleFemale { length = 40 }) (vec3 0 0 0) (vec3 1 0 0) ]
+                , connections =
+                    [ technicAt 1 (TechnicAxleFemale { length = 40 }) (vec3 0 0 0) (vec3 1 0 0)
+                    , technicAt 50 (BallSocketFemale Constraction) (vec3 0 0 -20) (vec3 0 0 -1)
+                    , technicAt 2 (TechnicAxleFemale { length = 20 }) (vec3 0 0 20) (vec3 0 1 0)
+                    ]
                 , boundingBoxes = [ boxOf -20 -10 -29.2 20 10 30 ]
                 }
 
-        -- Hinge and turntable halves (rigid: the joint is not modelled; box = plate body only)
+        -- Hinge and turntable halves: the pivot point sits on the rotation axis (normal
+        -- = axis); box = plate body only
         "2429" ->
+            -- Hinge plate 1 x 4 swivel base: the swivel's knuckle at the origin turns
+            -- about Y on the top's pin (connect2 at y 4..8), the pivot point at y 4
             Just
-                (makePart "2429.dat"
-                    [ vec3 -30 0 10, vec3 -10 0 10 ]
-                    [ vec3 -30 8 10, vec3 -10 8 10 ]
-                    [ boxOf -40 -4 0 0 8 20 ]
+                (withConnections [ hingeAt 60 (HingeFemale SwivelHinge) (vec3 0 4 0) (vec3 0 1 0) (vec3 -1 0 0) ]
+                    (makePart "2429.dat"
+                        [ vec3 -30 0 10, vec3 -10 0 10 ]
+                        [ vec3 -30 8 10, vec3 -10 8 10 ]
+                        [ boxOf -40 -4 0 0 8 20 ]
+                    )
                 )
 
         "2430" ->
+            -- Hinge plate 1 x 4 swivel top: its swivel pin (connect2, y 4..8) at the
+            -- origin, the same pivot as 2429's (y 4), so mated halves share an origin
             Just
-                (makePart "2430.dat"
-                    [ vec3 10 0 10, vec3 30 0 10 ]
-                    [ vec3 10 8 10, vec3 30 8 10 ]
-                    [ boxOf 0 -4 0 40 8 20 ]
+                (withConnections [ hingeAt 60 (HingeMale SwivelHinge) (vec3 0 4 0) (vec3 0 1 0) (vec3 1 0 0) ]
+                    (makePart "2430.dat"
+                        [ vec3 10 0 10, vec3 30 0 10 ]
+                        [ vec3 10 8 10, vec3 30 8 10 ]
+                        [ boxOf 0 -4 0 40 8 20 ]
+                    )
                 )
 
         "4275b" ->
-            Just (makeBrick 2 1 8 "4275b.dat")
+            -- Hinge plate 1 x 2 with 3 fingers: knuckles (h2) round the pivot at
+            -- (30, 4, 0), axis Z; mated with 4276b turned 180°, origins 60 apart
+            Just (withConnections [ hingeAt 60 (HingeMale FingerHinge) (vec3 30 4 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "4275b.dat"))
 
         "4276b" ->
-            Just (makeBrick 2 1 8 "4276b.dat")
+            -- Hinge plate 1 x 2 with 2 fingers: knuckles (h1) round the pivot at
+            -- (30, 4, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeFemale FingerHinge) (vec3 30 4 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "4276b.dat"))
 
         "44301a" ->
-            Just (makeBrick 2 1 8 "44301a.dat")
+            -- Hinge plate 1 x 2 locking with 1 finger: clh6 at (20, 2, 0) clicks round
+            -- the pivot at (30, 2, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeMale ClickHinge) (vec3 30 2 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "44301a.dat"))
 
         "44302a" ->
-            Just (makeBrick 2 1 8 "44302a.dat")
+            -- Hinge plate 1 x 2 locking with 2 fingers: two clh4 at (26, 2, 0) round
+            -- the pivot at (30, 2, 0), axis Z
+            Just (withConnections [ hingeAt 60 (HingeFemale ClickHinge) (vec3 30 2 0) (vec3 0 0 1) (vec3 -1 0 0) ] (makeBrick 2 1 8 "44302a.dat"))
 
         "44568" ->
-            Just (makeBrick 4 1 8 "44568.dat")
+            -- Hinge plate 1 x 4 locking: the underside has one stud3 post at x 0, so
+            -- only the cells beside it (x ±10) take a stud. Two click fingers (clh6d /
+            -- clh6u at (±20, 2, −10)) turn round pivots at (±20, 2, −20), axis X;
+            -- mated with 44570 (unturned), origins 50 apart on Z.
+            let
+                base =
+                    makeBrick 4 1 8 "44568.dat"
+            in
+            Just
+                { base
+                    | connections =
+                        List.filter (\c -> c.connType /= AntiStud || abs (Vec3.getX c.localPosition) < 11) base.connections
+                            ++ [ hingeAt 60 (HingeMale ClickHinge) (vec3 -20 2 -20) (vec3 1 0 0) (vec3 0 0 1)
+                               , hingeAt 61 (HingeMale ClickHinge) (vec3 20 2 -20) (vec3 1 0 0) (vec3 0 0 1)
+                               ]
+                }
 
         "3937" ->
-            -- Hinge 1 x 2 base (anti-studs inferred)
-            Just (makePart "3937.dat" [] [ vec3 -10 24 0, vec3 10 24 0 ] [ boxOf -20 2 -10 20 24 10 ])
+            -- Hinge 1 x 2 base (anti-studs inferred): knuckles (±16..20, 10, 0) turn
+            -- with the top's about X through (0, 10, 0); mated halves share an origin
+            Just
+                (withConnections [ hingeAt 60 (HingeFemale BrickHinge) (vec3 0 10 0) (vec3 1 0 0) (vec3 0 1 0) ]
+                    (makePart "3937.dat" [] [ vec3 -10 24 0, vec3 10 24 0 ] [ boxOf -20 2 -10 20 24 10 ])
+                )
 
         "3938" ->
-            -- Hinge 1 x 2 top
-            Just (makePart "3938.dat" [ vec3 -10 0 0, vec3 10 0 0 ] [] [ boxOf -20 -4 -10 20 16 10 ])
+            -- Hinge 1 x 2 top: pivot about X through (0, 10, 0), like 3937's
+            Just
+                (withConnections [ hingeAt 60 (HingeMale BrickHinge) (vec3 0 10 0) (vec3 1 0 0) (vec3 0 -1 0) ]
+                    (makePart "3938.dat" [ vec3 -10 0 0, vec3 10 0 0 ] [] [ boxOf -20 -4 -10 20 16 10 ])
+                )
 
         "3679" ->
-            -- Turntable 2 x 2 top
-            Just (makePart "3679.dat" grid2x2Studs [] [ boxOf -17.5 -4 -17.5 17.5 8 17.5 ])
+            -- Turntable 2 x 2 top: disc r17.5 at y 0..4 and a snap post (r4, y 4..8)
+            -- underneath. On 3680 the disc fills the base's r17.5 recess (y 0..4) and
+            -- the post its centre hole, so the mated top is flush with the base's top
+            -- face and both origins coincide: the pivot point is the disc's underside
+            -- / the recess floor, (0, 4, 0), facing down.
+            Just
+                (withConnections [ hingeAt 60 (TurntableTop Plate2x2) (vec3 0 4 0) (vec3 0 1 0) (vec3 1 0 0) ]
+                    (makePart "3679.dat" grid2x2Studs [] [ boxOf -17.5 -4 -17.5 17.5 8 17.5 ])
+                )
 
         -- Decor: no connection points, measured box
         "3742" ->
@@ -3756,6 +5168,115 @@ knownCatalogPart name =
         "92338-f2" ->
             -- Chain 5 Links, catenary: the same end rings, the middle links sag to y = 15.7
             Just (chain5Links "92338-f2.dat" 15.7)
+
+        "30104k01" ->
+            -- Minifig chain end: hollow stud (its bore holds a bar along Y) over a stud
+            -- tube, and a ring toward +Z (x ±5.5, y 0..3, to z 20) for a link
+            Just
+                (withConnections [ barHoleAt 40 (vec3 0 -2 0) (vec3 0 -1 0) ]
+                    (makePart "30104k01.dat" [ vec3 0 0 0 ] [ vec3 0 8 0 ] [ boxOf -8 -4 -8 8 8 8, boxOf -5.5 0 8 5.5 3 20 ])
+                )
+
+        "30104k02" ->
+            -- Minifig chain link: interlocks only with other links (not modelled)
+            Just (makePart "30104k02.dat" [] [] [ boxOf -5.5 -14.5 -1.5 5.5 5.5 1.5 ])
+
+        "48729a" ->
+            -- Bar 1.5L with clip: the clip's r4 bore at the origin along Z, the bar r4
+            -- along Y from 6.4 to 31 (rounded end). The clip body is left out of the
+            -- box so a held bar does not collide (D8).
+            Just
+                (withConnections
+                    [ clipAt 20 (vec3 0 0 0) (vec3 0 0 1)
+                    , barAt 21 (vec3 0 12 0) (vec3 0 1 0)
+                    , barAt 22 (vec3 0 26 0) (vec3 0 1 0)
+                    ]
+                    (makePart "48729a.dat" [] [] [ boxOf -4 6.4 -4 4 31 4 ])
+                )
+
+        "64644" ->
+            -- Minifig telescope: hollow stud on top (its r4 bore, y 2..18, holds a bar
+            -- along Y), an r6 socket open at y 40 (a stud fits), body r8
+            Just
+                (withConnections [ barHoleAt 40 (vec3 0 2 0) (vec3 0 -1 0) ]
+                    (makePart "64644.dat" [ vec3 0 0 0 ] [ vec3 0 40 0 ] [ boxOf -8 -4 -8 8 40 8 ])
+                )
+
+        "4790" ->
+            -- Boat ship's wheel with unslotted pin: hub stud at y 0, spokes and rim at
+            -- y 0..14 (r52), hub r9 to y 20 and an r6 shaft y 22..40 that plugs into a
+            -- pin hole like a frictionless Technic pin (medium confidence: the shaft
+            -- is hollow (r4 bore), it could also be read as a bar; verify in the studio)
+            Just
+                (withConnections [ technicAt 20 (TechnicPinMale { length = 18, friction = False }) (vec3 0 31 0) (vec3 0 1 0) ]
+                    (makePart "4790.dat" [ vec3 0 0 0 ] [] [ boxOf -9 -4 -9 9 40 9, boxOf -52 0 -52 52 14 52 ])
+                )
+
+        "2417" ->
+            -- Plant leaves 6 x 5: 14 leaf studs (hollow); stud tubes (stud4/stud4a)
+            -- open at y 8 under six of them
+            Just
+                (makePart "2417.dat"
+                    [ vec3 -40 0 0
+                    , vec3 -40 0 20
+                    , vec3 -40 0 40
+                    , vec3 -20 0 -40
+                    , vec3 -20 0 -20
+                    , vec3 -20 0 40
+                    , vec3 0 0 -60
+                    , vec3 0 0 0
+                    , vec3 20 0 -40
+                    , vec3 20 0 -20
+                    , vec3 20 0 40
+                    , vec3 40 0 0
+                    , vec3 40 0 20
+                    , vec3 40 0 40
+                    ]
+                    [ vec3 0 8 0, vec3 -40 8 0, vec3 40 8 0, vec3 -40 8 40, vec3 40 8 40, vec3 0 8 -60 ]
+                    [ boxOf -48 -4 -68 48 8 48 ]
+                )
+
+        "3470" ->
+            -- Plant tree pine small: a 2 x 2 round base (y 0..8) with a stud4 tube, so
+            -- the four cells around it take a stud; no top stud
+            Just (makePart "3470.dat" [] (grid2x2At 8) [ boxOf -24 0 -24 24 8 24, boxOf -43 -136 -43 43 0 43 ])
+
+        "3471" ->
+            -- Plant tree pine large: the same base as 3470
+            Just (makePart "3471.dat" [] (grid2x2At 8) [ boxOf -24 0 -24 24 8 24, boxOf -44 -151 -44 44 0 44 ])
+
+        "125c01" ->
+            -- Boat hull 8 x 28 x 3 (with dark grey top). Studs exact (132, from the
+            -- geometry): deck rims at y 0, stern step at y 24, the well floor at y 64.
+            -- Boxes approximate: keel y 60..89.3 (z -228..177), bow, side walls
+            -- (open well x ±40, z -140..140, floor y 64), stern block, stern step
+            -- (y 20..36, z 180..220).
+            let
+                zs a b =
+                    List.map (\i -> toFloat (a + 20 * i)) (List.range 0 ((b - a) // 20))
+
+                rows y xs zList =
+                    List.concatMap (\x -> List.map (\z -> vec3 x y z) zList) xs
+
+                studs =
+                    rows 0 [ -50, 50 ] (zs -170 170)
+                        ++ rows 0 [ -30, 30 ] (zs -250 -150 ++ [ 150, 170 ])
+                        ++ rows 0 [ -10, 10 ] (zs -290 -150 ++ [ 150, 170 ])
+                        ++ rows 24 [ -30, -10, 10, 30 ] [ 210 ]
+                        ++ rows 64 [ -30, -10, 10, 30 ] (zs -130 130)
+            in
+            Just
+                (makePart "125c01.dat"
+                    studs
+                    []
+                    [ boxOf -68 60 -228 68 89.32 177
+                    , boxOf -68 -4 -341.32 68 60 -140
+                    , boxOf -68 -4 -140 -40 60 180
+                    , boxOf 40 -4 -140 68 60 180
+                    , boxOf -40 -4 140 40 60 180
+                    , boxOf -68 20 180 68 36 220
+                    ]
+                )
 
         "4000" ->
             -- Ladder 4 x 15.6 with pivot
@@ -3788,7 +5309,7 @@ knownCatalogPart name =
                     ]
                 , boundingBoxes =
                     [ { min = vec3 -20 -4 -20, max = vec3 20 8 20 }
-                    , { min = vec3 -20 -40 12, max = vec3 20 0 20 }
+                    , { min = vec3 -20 -40 12, max = vec3 20 0 25 }
                     ]
                 }
 
@@ -3822,17 +5343,83 @@ barAt id position barAxis =
     technicAt id (BarFemale { diameter = 4.0 }) position barAxis
 
 
-{-| Chain 5 Links (92338): an end ring at each end, 100 LDU apart along Z. Each
-ring (30104k01) is a 3.2 mm hole along Y that holds a bar, like a clip; the box
-runs from the first ring's rim to the last's and down to the lowest link.
+{-| A bar hole (`BarHole`, 4 LDU bar): the 3.2 mm bore of a hollow stud or a
+closed ring, which a bar is pushed into. Like `clipAt`, the point is where a bar
+point of the held bar sits, with the normal along the bore (sign-free). For a
+blind bore that is 4 LDU above its floor, so a bar's end point (4 LDU from its
+end, see `makeBar`) seats the bar on the floor; a stud-only bore (4 deep) puts
+it at the stud's top. Through bores use their middle.
+-}
+barHoleAt : Int -> Vec3 -> Vec3 -> ConnectionPoint
+barHoleAt id position boreAxis =
+    technicAt id (BarHole { diameter = 4.0 }) position boreAxis
+
+
+{-| One half of a hinge, turntable or ball joint: the point on the rotation axis
+(the pivot), `axis` along it (sign-free for hinges; a turntable's faces the
+mating half) and `towardBody` the 0° reference across it.
+-}
+hingeAt : Int -> ConnectionType -> Vec3 -> Vec3 -> Vec3 -> ConnectionPoint
+hingeAt id connType position axis towardBody =
+    { id = id
+    , connType = connType
+    , localPosition = position
+    , normal = axis
+    , tangent = towardBody
+    }
+
+
+{-| Chain 5 Links (92338): an end piece (30104k01) at each end, 100 LDU apart
+along Z. Each has a hollow stud on top (`stud2a` at y 0) and a stud tube under
+it (`stud4a`, open at y 8); the hollow stud's 3.2 mm bore (y −4..0, then the
+tube's) holds a bar along Y right through (`BarHole` in the stud's middle). Boxes: the lowest middle links first (they sag to `bottom`), then
+the two end pieces (y -4..8).
 -}
 chain5Links : String -> Float -> PartConnectivity
 chain5Links partName bottom =
     withConnections
-        [ clipAt 20 (vec3 0 2 0) (vec3 0 1 0)
-        , clipAt 21 (vec3 0 2 100) (vec3 0 1 0)
+        [ barHoleAt 40 (vec3 0 -2 0) (vec3 0 -1 0)
+        , barHoleAt 41 (vec3 0 -2 100) (vec3 0 -1 0)
         ]
-        (makePart partName [] [] [ boxOf -8 -4 -8 8 bottom 108 ])
+        (makePart partName
+            [ vec3 0 0 0, vec3 0 0 100 ]
+            [ vec3 0 8 0, vec3 0 8 100 ]
+            (if bottom > 8 then
+                [ boxOf -5.5 -4 8 5.5 bottom 92, boxOf -8 -4 -8 8 8 8, boxOf -8 -4 92 8 8 108 ]
+
+             else
+                [ boxOf -8 -4 -8 8 8 108 ]
+            )
+        )
+
+
+{-| Car steering stand and wheel (3829c01; 3829 is an alias): a 1 x 2 base whose
+stud3 post sits at (0, 8, 0), so only the two end cells take a stud.
+-}
+steeringStand : String -> PartConnectivity
+steeringStand partName =
+    { part = partName
+    , connections =
+        [ antiStudAt 1 (vec3 -10 8 0)
+        , antiStudAt 2 (vec3 10 8 0)
+        ]
+    , boundingBoxes = [ boxOf -20 -38 -10 20 8 10 ]
+    }
+
+
+{-| Plate 1 x 2 with one centre stud (3794a/3794b): the underside's solid post
+sits at (0, 8, 0), so only the two end cells take a stud.
+-}
+jumperPlate1x2WithPost : String -> PartConnectivity
+jumperPlate1x2WithPost partName =
+    { part = partName
+    , connections =
+        [ studAt 1 (vec3 0 0 0)
+        , antiStudAt 101 (vec3 -10 8 0)
+        , antiStudAt 102 (vec3 10 8 0)
+        ]
+    , boundingBoxes = [ boxOf -20 -4 -10 20 8 10 ]
+    }
 
 
 {-| A connection point with an explicit type, position and normal; the tangent
@@ -3851,6 +5438,23 @@ technicAt id connType position normal =
         else
             vec3 0 1 0
     }
+
+
+{-| A vertical axle hole (along Y) centred at (0, `centreY`, 0) and `length`
+LDU long, as three points with ids from `startId`: the centre, the bottom
+entrance (normal +Y) and the top entrance (normal −Y), the same triple as the
+horizontal holes of `makeAxleHolePoints`.
+-}
+verticalAxleHole : Int -> Float -> Float -> List ConnectionPoint
+verticalAxleHole startId centreY length =
+    let
+        hole =
+            TechnicAxleFemale { length = length }
+    in
+    [ technicAt startId hole (vec3 0 centreY 0) (vec3 0 1 0)
+    , technicAt (startId + 1) hole (vec3 0 (centreY + length / 2) 0) (vec3 0 1 0)
+    , technicAt (startId + 2) hole (vec3 0 (centreY - length / 2) 0) (vec3 0 -1 0)
+    ]
 
 
 {-| A part with `extra` connection points added to `base`'s.
@@ -4310,14 +5914,29 @@ makeAxle studs partName =
                     )
 
         bbox =
-            { min = vec3 -halfL -4 -4
-            , max = vec3 halfL 4 4
+            { min = vec3 -halfL -6 -6
+            , max = vec3 halfL 6 6
             }
     in
     { part = partName
     , connections = connections
     , boundingBoxes = [ bbox ]
     }
+
+
+{-| An axle `studs` long with a stop at its +X end (±8 across, 2 LDU long),
+which is a second box.
+-}
+makeAxleWithStop : Int -> String -> PartConnectivity
+makeAxleWithStop studs partName =
+    let
+        axle =
+            makeAxle studs partName
+
+        halfL =
+            toFloat studs * 10.0
+    in
+    { axle | boundingBoxes = axle.boundingBoxes ++ [ boxOf (halfL - 2) -8 -8 halfL 8 8 ] }
 
 
 {-| Procedurally generate connection points for a female axle hole with given center, half-thickness, and base ID.
@@ -4582,26 +6201,54 @@ makeWheelRim isAxleHole thickness radius tireDiameter partName =
     }
 
 
-{-| Procedurally generate connectivity descriptor for a tire.
-Center is at (0, 0, 0) with axis Z.
-Uses 4 hollow ring wall bounding boxes surrounding the central bore [-innerR, innerR] x [-innerR, innerR]
-so axles, pins, bushes, and wheel holders passing through the center never collide with the tire.
+{-| A wheel rim of `radius` spanning `zMin`..`zMax` along its axle (Z), with the
+`WheelRim` point for tyres of `tireDiameter` and the given hub hole points.
+-}
+wheelRim : Float -> Float -> Float -> Float -> List ConnectionPoint -> String -> PartConnectivity
+wheelRim radius zMin zMax tireDiameter holes partName =
+    { part = partName
+    , connections =
+        { id = 100
+        , connType = WheelRim { diameter = tireDiameter }
+        , localPosition = vec3 0 0 0
+        , normal = vec3 0 0 1
+        , tangent = vec3 1 0 0
+        }
+            :: holes
+    , boundingBoxes = [ boxOf -radius -radius zMin radius radius zMax ]
+    }
+
+
+{-| Wheel rim 12 x 11 (6014b; 6014 is an alias): r13, z -20..8, with a
+wheel-pin hole (`wpinhol2`) centred at z 4.25, 7.5 LDU long.
+-}
+rim6014 : String -> PartConnectivity
+rim6014 partName =
+    wheelRim 13 -20 8 27 [ technicAt 1 (TechnicPinFemale { length = 7.5 }) (vec3 0 0 4.25) (vec3 0 0 1) ] partName
+
+
+{-| `pc` with every box's Z range set to `z0`..`z1` (parts that are not
+symmetric along their axle).
+-}
+spanZ : Float -> Float -> PartConnectivity -> PartConnectivity
+spanZ z0 z1 pc =
+    { pc | boundingBoxes = List.map (\b -> { min = vec3 (Vec3.getX b.min) (Vec3.getY b.min) z0, max = vec3 (Vec3.getX b.max) (Vec3.getY b.max) z1 }) pc.boundingBoxes }
+
+
+{-| Procedurally generate connectivity descriptor for a tire: `makeTire thickness
+outerR boreR tireDiameter`. Center is at (0, 0, 0) with axis Z.
+Uses 4 hollow ring wall bounding boxes surrounding the central bore [-boreR, boreR] x [-boreR, boreR]
+(the radius of the rims the tyre fits) so the rim, axles, pins, bushes, and wheel holders passing
+through the center never collide with the tire.
 -}
 makeTire : Float -> Float -> Float -> Float -> String -> PartConnectivity
-makeTire thickness outerR inner tireDiameter partName =
+makeTire thickness outerR boreR tireDiameter partName =
     let
         halfThick =
             thickness / 2.0
 
         innerR =
-            if inner >= outerR then
-                inner / 2.0
-
-            else if inner > outerR * 0.65 then
-                inner / 2.0
-
-            else
-                inner
+            boreR
 
         connections =
             [ { id = 1

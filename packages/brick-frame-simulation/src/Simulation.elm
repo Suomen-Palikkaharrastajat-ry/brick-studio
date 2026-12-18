@@ -745,6 +745,13 @@ partsAreStudConnected ptsA ptsB =
         List.any (\ptA -> List.any (\ptB -> arePointsStudConnected ptA ptB) ptsB) ptsA
 
 
+{-| Whether two mated connection points hold their parts together so that they
+turn as one: studs in anti-studs, a friction pin in a pin hole, an axle in an
+axle hole (each within 1 LDU of the other's axis and along its length), a clip
+or bar hole on a bar, a tyre on a rim, and mated rotational pairs (rigid at the
+current angle). Not rigid, on purpose: an axle in a round pin hole and a
+frictionless pin in a pin hole (they spin freely), and anything else.
+-}
 arePointsRigidlyConnected : Connectivity.WorldConnectionPoint -> Connectivity.WorldConnectionPoint -> Bool
 arePointsRigidlyConnected ptA ptB =
     case ( ptA.connType, ptB.connType ) of
@@ -858,6 +865,12 @@ arePointsRigidlyConnected ptA ptB =
         ( BarFemale _, ClipMale _ ) ->
             Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
 
+        ( BarFemale _, Connectivity.BarHole _ ) ->
+            Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
+
+        ( Connectivity.BarHole _, BarFemale _ ) ->
+            Vec3.distance ptA.worldPosition ptB.worldPosition <= 1.0
+
         ( Connectivity.WheelRim r, Connectivity.WheelTire t ) ->
             abs (r.diameter - t.diameter)
                 <= 2.5
@@ -875,7 +888,10 @@ arePointsRigidlyConnected ptA ptB =
                 > 0.7
 
         _ ->
-            False
+            -- Mated hinge, turntable and ball halves hold their parts together: the
+            -- simulation treats them as rigid at their current angle (only gear
+            -- trains move; posing a joint is the studio's job, see Gear.Joint).
+            Connectivity.rotationalJoint ptA ptB /= Nothing
 
 
 arePointsStudConnected : Connectivity.WorldConnectionPoint -> Connectivity.WorldConnectionPoint -> Bool

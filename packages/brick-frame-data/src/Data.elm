@@ -500,6 +500,7 @@ gearParts =
     , { partFile = "10928.dat", teeth = 8, pitchRadius = 10.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "11955.dat", teeth = 8, pitchRadius = 10.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "4019.dat", teeth = 16, pitchRadius = 20.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
+    , { partFile = "94925.dat", teeth = 16, pitchRadius = 20.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3648.dat", teeth = 24, pitchRadius = 30.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 }, { kind = PinHole, x = 10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = -10.0 }, { kind = PinHole, x = 10.0, y = -10.0 } ] }
     , { partFile = "3648b.dat", teeth = 24, pitchRadius = 30.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 }, { kind = PinHole, x = 10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = -10.0 }, { kind = PinHole, x = 10.0, y = -10.0 } ] }
     , { partFile = "3649.dat", teeth = 40, pitchRadius = 50.0, kind = SpurGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 }, { kind = AxleHole, x = 0.0, y = 20.0 }, { kind = AxleHole, x = 0.0, y = -20.0 }, { kind = AxleHole, x = 20.0, y = 0.0 }, { kind = AxleHole, x = -20.0, y = 0.0 }, { kind = PinHole, x = 10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = 10.0 }, { kind = PinHole, x = -10.0, y = -10.0 }, { kind = PinHole, x = 10.0, y = -10.0 }, { kind = PinHole, x = 10.0, y = 30.0 }, { kind = PinHole, x = -10.0, y = 30.0 }, { kind = PinHole, x = 10.0, y = -30.0 }, { kind = PinHole, x = -10.0, y = -30.0 }, { kind = PinHole, x = 30.0, y = 10.0 }, { kind = PinHole, x = -30.0, y = 10.0 }, { kind = PinHole, x = 30.0, y = -10.0 }, { kind = PinHole, x = -30.0, y = -10.0 } ] }
@@ -510,14 +511,16 @@ gearParts =
     , { partFile = "32198a.dat", teeth = 20, pitchRadius = 25.0, kind = BevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "32269.dat", teeth = 20, pitchRadius = 25.0, kind = DoubleBevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "32270.dat", teeth = 12, pitchRadius = 15.0, kind = DoubleBevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
+    , { partFile = "32498.dat", teeth = 36, pitchRadius = 45.0, kind = DoubleBevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 }, { kind = AxleHole, x = 0.0, y = 20.0 }, { kind = AxleHole, x = 0.0, y = -20.0 }, { kind = PinHole, x = 20.0, y = 0.0 }, { kind = PinHole, x = -20.0, y = 0.0 } ] }
+    , { partFile = "32072.dat", teeth = 4, pitchRadius = 22.0, kind = KnobWheel, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "4143.dat", teeth = 14, pitchRadius = 17.5, kind = BevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "6589.dat", teeth = 12, pitchRadius = 15.0, kind = BevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3650.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3650b.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
     , { partFile = "3650c.dat", teeth = 24, pitchRadius = 30.0, kind = CrownGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [ { kind = AxleHole, x = 0.0, y = 0.0 } ] }
-    , { partFile = "18938.dat", teeth = 60, pitchRadius = 75.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [ { kind = PinHole, x = 40.0, y = 0.0 }, { kind = PinHole, x = -40.0, y = 0.0 } ] }
-    , { partFile = "99009.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = False, rotates = False, holes = [ { kind = PinHole, x = 20.0, y = 0.0 }, { kind = PinHole, x = -20.0, y = 0.0 } ] }
-    , { partFile = "99010.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [ { kind = PinHole, x = 20.0, y = -10.0 }, { kind = PinHole, x = -20.0, y = -10.0 } ] }
+    , { partFile = "18938.dat", teeth = 60, pitchRadius = 75.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [] }
+    , { partFile = "99009.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = False, rotates = False, holes = [] }
+    , { partFile = "99010.dat", teeth = 28, pitchRadius = 35.0, kind = TurntableGear, axis = AxisY, motorCapable = True, rotates = True, holes = [] }
     ]
 
 

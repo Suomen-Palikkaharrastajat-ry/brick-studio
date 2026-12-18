@@ -45,12 +45,12 @@ HS_SOURCES := $(shell find src generator -name '*.hs') brick-studio.cabal $(wild
 SHARED_ELM_SOURCES := $(shell find packages/brick-frame-viewport/src packages/brick-frame-simulation/src packages/brick-frame-simulator/src packages/brick-frame-ui/src packages/brick-frame-studio/src -name '*.elm' ! -name 'ColorData.elm')
 STUDIO_APP_SOURCES := $(shell find studio-app/src -name '*.elm') $(SHARED_ELM_SOURCES) packages/brick-frame-data/src/EmbeddedParts.elm
 VIEWPORT_JS_SOURCES := $(shell find packages/brick-frame-viewport/runtime -name '*.js') packages/brick-frame-viewport/geometry-worker.js
-SHARED_PACKAGE_DIRS := packages/brick-frame-data/src/EmbeddedParts.elm packages/brick-frame-game packages/brick-frame-viewport packages/brick-frame-simulation packages/brick-frame-ui packages/brick-frame-studio packages/brick-frame-simulator/src/LDraw/Document.elm packages/brick-frame-simulator/src/LDraw/Export.elm packages/brick-frame-simulator/src/LDraw/Export packages/brick-frame-simulator/src/LDraw/Format.elm packages/brick-frame-simulator/src/LDraw/Writer.elm packages/brick-frame-simulator/src/Render/Pick.elm packages/brick-frame-simulator/src/Render/Shader.elm packages/brick-frame-simulator/src/Render/Style.elm packages/brick-frame-simulator/tests/LDraw/DocumentTest.elm packages/brick-frame-simulator/tests/LDraw/ExportTest.elm packages/brick-frame-simulator/tests/LDraw/Fixtures.elm packages/brick-frame-simulator/tests/Render/PickTest.elm packages/brick-frame-simulator/tests/Render/StyleTest.elm packages/brick-frame-simulator/src/LDraw/Flex.elm packages/brick-frame-simulator/src/LDraw/Steps.elm packages/brick-frame-simulator/src/Gear/Joint.elm packages/brick-frame-simulator/src/Gear/Physics.elm packages/brick-frame-simulator/src/LDraw/Connectivity.elm packages/brick-frame-simulator/src/LDraw/ColorAvailability.elm packages/brick-frame-simulator/tests/LDraw/StepsTest.elm packages/brick-frame-simulator/tests/LDraw/FlexTest.elm packages/brick-frame-simulator/tests/LDraw/ConnectivityTest.elm packages/brick-frame-simulator/tests/LDraw/CuratedCoverageTest.elm packages/brick-frame-simulator/tests/LDraw/CuratedParts.elm packages/brick-frame-simulator/tests/LDraw/ColorAvailabilityTest.elm packages/brick-frame-simulator/tests/Gear/JointTest.elm packages/brick-frame-simulator/tests/Gear/PhysicsTest.elm packages/brick-frame-simulator/src/LDraw/Catalog.elm packages/brick-frame-simulator/src/LDraw/BOM.elm packages/brick-frame-simulator/tests/LDraw/BOMTest.elm
+SHARED_PACKAGE_DIRS := packages/brick-frame-data/src/EmbeddedParts.elm packages/brick-frame-game packages/brick-frame-viewport packages/brick-frame-simulation packages/brick-frame-ui packages/brick-frame-studio packages/brick-frame-simulator/src/LDraw/Document.elm packages/brick-frame-simulator/src/LDraw/Export.elm packages/brick-frame-simulator/src/LDraw/Export packages/brick-frame-simulator/src/LDraw/Format.elm packages/brick-frame-simulator/src/LDraw/Writer.elm packages/brick-frame-simulator/src/Render/Pick.elm packages/brick-frame-simulator/src/Render/Shader.elm packages/brick-frame-simulator/src/Render/Style.elm packages/brick-frame-simulator/tests/LDraw/DocumentTest.elm packages/brick-frame-simulator/tests/LDraw/ExportTest.elm packages/brick-frame-simulator/tests/LDraw/Fixtures.elm packages/brick-frame-simulator/tests/Render/PickTest.elm packages/brick-frame-simulator/tests/Render/StyleTest.elm packages/brick-frame-simulator/src/LDraw/Flex.elm packages/brick-frame-simulator/src/LDraw/Steps.elm packages/brick-frame-simulator/src/Gear/Joint.elm packages/brick-frame-simulator/src/Gear/Physics.elm packages/brick-frame-simulator/src/LDraw/Connectivity.elm packages/brick-frame-simulator/src/LDraw/MovedParts.elm packages/brick-frame-simulator/tests/LDraw/MovedPartsTest.elm packages/brick-frame-simulator/src/LDraw/ColorAvailability.elm packages/brick-frame-simulator/tests/LDraw/StepsTest.elm packages/brick-frame-simulator/tests/LDraw/FlexTest.elm packages/brick-frame-simulator/tests/LDraw/ConnectivityTest.elm packages/brick-frame-simulator/tests/LDraw/CuratedCoverageTest.elm packages/brick-frame-simulator/tests/LDraw/CuratedParts.elm packages/brick-frame-simulator/tests/LDraw/PartGeometryFacts.elm packages/brick-frame-simulator/tests/LDraw/CuratedGeometryTest.elm packages/brick-frame-simulator/tests/LDraw/KnownMismatches.elm packages/brick-frame-simulator/tests/LDraw/ColorAvailabilityTest.elm packages/brick-frame-simulator/tests/Gear/JointTest.elm packages/brick-frame-simulator/tests/Gear/PhysicsTest.elm packages/brick-frame-simulator/src/LDraw/Catalog.elm packages/brick-frame-simulator/src/LDraw/BOM.elm packages/brick-frame-simulator/tests/LDraw/BOMTest.elm packages/brick-frame-simulator/src/Gear/Components.elm packages/brick-frame-simulator/tests/Gear/ComponentsTest.elm packages/brick-frame-simulator/src/LDraw/PrimitiveClass.elm packages/brick-frame-simulator/tests/LDraw/PartPrimitives.elm packages/brick-frame-simulator/tests/LDraw/FallbackFactsTest.elm
 ELM_PACKAGE_SOURCES := $(shell find vendor/master-builder/packages -name '*.elm' -o -name '*.css' 2>/dev/null)
 
 brick-data-generator: $(HS_SOURCES)
-	cabal build generator
-	cp $$(cabal list-bin generator) $@
+	cabal build --disable-tests generator
+	cp $$(cabal list-bin --disable-tests generator) $@
 
 GENERATED_ELM := packages/brick-frame-data/src/Data.elm packages/brick-frame-simulator/src/LDraw/ColorData.elm
 
@@ -130,6 +130,8 @@ js-test: test-game-js test-viewport-js ## Run all shared runtime JS unit tests
 
 .PHONY: test
 test: check ## Run all tests (Haskell, studio-app, shared packages, and JS)
+	$(MAKE) check-curated-parts
+	$(MAKE) check-part-geometry-facts
 	cabal test
 	$(MAKE) elm-test
 	$(MAKE) test-lib
@@ -138,17 +140,44 @@ test: check ## Run all tests (Haskell, studio-app, shared packages, and JS)
 CATALOG ?= ../brick-catalog/data/curated-parts.json
 CURATED_PARTS_URL ?= https://catalog.palikkaharrastajat.fi/indices/parts-curated.json
 CURATED_PARTS_ELM := packages/brick-frame-simulator/tests/LDraw/CuratedParts.elm
+MOVED_PARTS_ELM := packages/brick-frame-simulator/src/LDraw/MovedParts.elm
 
 .PHONY: curated-parts
-curated-parts: ## Regenerate the curated part list CuratedCoverageTest checks (CATALOG, else the live index)
+curated-parts: ## Regenerate CuratedParts.elm (CATALOG, else the live index) and MovedParts.elm (CATALOG only)
 	@src="$(CATALOG)"; [ -f "$$src" ] || { echo "curated-parts: $(CATALOG) not found, using $(CURATED_PARTS_URL)"; src="$(CURATED_PARTS_URL)"; }; \
 	node scripts/generate-curated-parts.mjs "$$src" | elm-format --stdin > $(CURATED_PARTS_ELM).tmp && mv $(CURATED_PARTS_ELM).tmp $(CURATED_PARTS_ELM)
+	@if [ ! -f "$(CATALOG)" ]; then echo "curated-parts: $(CATALOG) not found, keeping $(MOVED_PARTS_ELM)"; exit 0; fi; \
+	node scripts/generate-curated-parts.mjs --moved "$(CATALOG)" | elm-format --stdin > $(MOVED_PARTS_ELM).tmp && mv $(MOVED_PARTS_ELM).tmp $(MOVED_PARTS_ELM)
 
 .PHONY: check-curated-parts
-check-curated-parts: ## Check CuratedParts.elm against CATALOG (skips when the catalog is absent)
+check-curated-parts: ## Check CuratedParts.elm and MovedParts.elm against CATALOG (skips when the catalog is absent)
 	@if [ ! -f "$(CATALOG)" ]; then echo "check-curated-parts: $(CATALOG) not found, skipping"; exit 0; fi; \
 	node scripts/generate-curated-parts.mjs "$(CATALOG)" | elm-format --stdin | diff -u -I '^Generated from' $(CURATED_PARTS_ELM) - \
-		|| { echo "check-curated-parts: $(CURATED_PARTS_ELM) is out of date; run make curated-parts"; exit 1; }
+		|| { echo "check-curated-parts: $(CURATED_PARTS_ELM) is out of date; run make curated-parts"; exit 1; }; \
+	node scripts/generate-curated-parts.mjs --moved "$(CATALOG)" | elm-format --stdin | diff -u -I '^Generated from' $(MOVED_PARTS_ELM) - \
+		|| { echo "check-curated-parts: $(MOVED_PARTS_ELM) is out of date; run make curated-parts"; exit 1; }
+
+CATALOG_DIR ?= ../brick-catalog
+PART_GEOMETRY_FACTS_ELM := packages/brick-frame-simulator/tests/LDraw/PartGeometryFacts.elm
+PART_PRIMITIVES_ELM := packages/brick-frame-simulator/tests/LDraw/PartPrimitives.elm
+PRIMITIVE_CLASS_ELM := packages/brick-frame-simulator/src/LDraw/PrimitiveClass.elm
+FACTS_GEN := node scripts/generate-part-geometry-facts.mjs "$(CATALOG_DIR)"
+
+.PHONY: part-geometry-facts
+part-geometry-facts: ## Regenerate PartGeometryFacts.elm, PartPrimitives.elm and LDraw/PrimitiveClass.elm from CATALOG_DIR's dist/bundles (run npm run build there first)
+	$(FACTS_GEN) | elm-format --stdin > $(PART_GEOMETRY_FACTS_ELM).tmp && mv $(PART_GEOMETRY_FACTS_ELM).tmp $(PART_GEOMETRY_FACTS_ELM)
+	$(FACTS_GEN) --part-primitives | elm-format --stdin > $(PART_PRIMITIVES_ELM).tmp && mv $(PART_PRIMITIVES_ELM).tmp $(PART_PRIMITIVES_ELM)
+	$(FACTS_GEN) --primitive-classes | elm-format --stdin > $(PRIMITIVE_CLASS_ELM).tmp && mv $(PRIMITIVE_CLASS_ELM).tmp $(PRIMITIVE_CLASS_ELM)
+
+.PHONY: check-part-geometry-facts
+check-part-geometry-facts: ## Check PartGeometryFacts.elm, PartPrimitives.elm and LDraw/PrimitiveClass.elm against CATALOG_DIR's bundles (skips when they are absent)
+	@if [ ! -d "$(CATALOG_DIR)/dist/bundles" ]; then echo "check-part-geometry-facts: $(CATALOG_DIR)/dist/bundles not found, skipping"; exit 0; fi; \
+	$(FACTS_GEN) | elm-format --stdin | diff -u -I '^Generated from' $(PART_GEOMETRY_FACTS_ELM) - > /dev/null \
+		|| { echo "check-part-geometry-facts: $(PART_GEOMETRY_FACTS_ELM) is out of date; run make part-geometry-facts"; exit 1; }; \
+	$(FACTS_GEN) --part-primitives | elm-format --stdin | diff -u -I '^Generated from' $(PART_PRIMITIVES_ELM) - > /dev/null \
+		|| { echo "check-part-geometry-facts: $(PART_PRIMITIVES_ELM) is out of date; run make part-geometry-facts"; exit 1; }; \
+	$(FACTS_GEN) --primitive-classes | elm-format --stdin | diff -u -I '^Generated from' $(PRIMITIVE_CLASS_ELM) - > /dev/null \
+		|| { echo "check-part-geometry-facts: $(PRIMITIVE_CLASS_ELM) is out of date; run make part-geometry-facts"; exit 1; }
 
 .PHONY: elm-check
 elm-check: ## Check Elm formatting

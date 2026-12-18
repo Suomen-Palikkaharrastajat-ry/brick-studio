@@ -86,6 +86,11 @@ specDb20 =
     { partFile = "32269.dat", teeth = 20, pitchRadius = 25.0, kind = DoubleBevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [] }
 
 
+specKnob : GearSpec
+specKnob =
+    { partFile = "32072.dat", teeth = 4, pitchRadius = 22.0, kind = KnobWheel, axis = AxisZ, motorCapable = True, rotates = True, holes = [] }
+
+
 specBevel12 : GearSpec
 specBevel12 =
     { partFile = "6589.dat", teeth = 12, pitchRadius = 15.0, kind = BevelGear, axis = AxisZ, motorCapable = True, rotates = True, holes = [] }
@@ -663,7 +668,27 @@ suite =
                         (placed 1 spec8T Mat4.identity (vec3 40 0 5))
             ]
         , describe "crossed and parallel window edges"
-            [ test "double bevels 12T + 12T: |s| 22.4 (+2.4) meshes, 22.6 (+2.6) does not" <|
+            [ test "knob wheels 32072 mesh on crossing axles, each 18..23 from the crossing (1 stud = 20)" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> expectMesh True (placed 0 specKnob Mat4.identity (vec3 0 0 20)) (placed 1 specKnob axisX (vec3 20 0 0))
+                        , \_ -> expectMesh True (placed 0 specKnob Mat4.identity (vec3 0 0 18.1)) (placed 1 specKnob axisX (vec3 22.9 0 0))
+                        , \_ -> expectMesh False (placed 0 specKnob Mat4.identity (vec3 0 0 17.9)) (placed 1 specKnob axisX (vec3 20 0 0))
+                        , \_ -> expectMesh False (placed 0 specKnob Mat4.identity (vec3 0 0 20)) (placed 1 specKnob axisX (vec3 23.1 0 0))
+                        , \_ -> Expect.equal (Just CrossedMesh) (meshMode (placed 0 specKnob Mat4.identity (vec3 0 0 20)) (placed 1 specKnob axisX (vec3 20 0 0)))
+                        ]
+                        ()
+            , test "knob wheels do not mesh on parallel axles, nor with a spur or bevel gear" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> expectMesh False (placed 0 specKnob Mat4.identity (vec3 0 0 0)) (placed 1 specKnob Mat4.identity (vec3 44 0 0))
+                        , \_ -> expectMesh False (placed 0 specKnob Mat4.identity (vec3 0 0 20)) (placed 1 spec16T axisX (vec3 20 0 0))
+                        , \_ -> expectMesh False (placed 0 specKnob Mat4.identity (vec3 0 0 0)) (placed 1 spec16T Mat4.identity (vec3 42 0 0))
+                        , \_ -> Expect.equal [] (crossedLayouts specKnob specDb12)
+                        , \_ -> Expect.equal Nothing (meshMode (placed 0 specKnob Mat4.identity (vec3 0 0 0)) (placed 1 spec16T Mat4.identity (vec3 42 0 0)))
+                        ]
+                        ()
+            , test "double bevels 12T + 12T: |s| 22.4 (+2.4) meshes, 22.6 (+2.6) does not" <|
                 \_ ->
                     Expect.all
                         [ \_ -> expectMesh True (placed 0 specDb12 Mat4.identity (vec3 0 0 22.4)) (placed 1 specDb12 axisX (vec3 20 0 0))

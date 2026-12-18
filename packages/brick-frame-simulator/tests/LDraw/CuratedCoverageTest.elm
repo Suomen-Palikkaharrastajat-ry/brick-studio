@@ -6,12 +6,20 @@ hand-made Connectivity.knownCatalogPart entry. Without one a part falls back to
 primitive extraction: no connections for parts without connector primitives, the
 default 1 x 1 brick box for drags and ground rest, anti-studs at tube positions
 and false axle holes from drawing primitives.
+
+The reverse direction is checked too: every key of the table
+(Connectivity.knownCatalogKeys) is a curated part (visible, hidden or moved,
+as listed in LDraw.PartGeometryFacts), and every entry's `part` field names its
+own key. Old, moved and legacy names that are not curated are aliases
+(LDraw.MovedParts, see MovedPartsTest), not table keys.
+
 -}
 
 import Dict exposing (Dict)
 import Expect
-import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogPart)
+import LDraw.Connectivity exposing (BoundingBox3D, knownCatalogEntry, knownCatalogKeys, knownCatalogPart)
 import LDraw.CuratedParts as CuratedParts
+import LDraw.PartGeometryFacts as Facts
 import Math.Vector3 as Vec3 exposing (vec3)
 import Test exposing (Test, describe, test)
 
@@ -20,9 +28,38 @@ import Test exposing (Test, describe, test)
 -}
 allowList : Dict String String
 allowList =
-    Dict.fromList
-        [ ( "125c01.dat", "boat hull: too irregular for a hand-made box; the fallback is acceptable" )
-        ]
+    Dict.empty
+
+
+{-| Table keys whose entry's `part` field names another file (none left after
+the connection-points review, P2b).
+-}
+knownKeyMismatches : List String
+knownKeyMismatches =
+    []
+
+
+{-| The table keys whose entry's `part` field is not the key's own file.
+-}
+keyMismatches : List String
+keyMismatches =
+    knownCatalogKeys
+        |> List.filter
+            (\key ->
+                case knownCatalogPart (key ++ ".dat") of
+                    Just conn ->
+                        conn.part /= key ++ ".dat"
+
+                    Nothing ->
+                        False
+            )
+
+
+{-| Every curated part file (visible, hidden or moved), lower-case without ".dat".
+-}
+curatedKeys : List String
+curatedKeys =
+    Dict.keys Facts.facts |> List.map (\file -> String.toLower (String.replace ".dat" "" file))
 
 
 {-| Parts modelled without connection points and without boxes, so Health skips
@@ -100,6 +137,26 @@ suite =
                                     Nothing
                         )
                     |> Expect.equal []
+        , test "every table key resolves and is listed once" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> knownCatalogKeys |> List.filter (\key -> knownCatalogEntry key == Nothing) |> Expect.equal []
+                    , \_ -> Expect.equal (List.length knownCatalogKeys) (Dict.size (Dict.fromList (List.map (\k -> ( k, () )) knownCatalogKeys)))
+                    ]
+                    ()
+        , test "every curated part with its own table entry is listed in knownCatalogKeys" <|
+            \_ ->
+                curatedKeys
+                    |> List.filter (\key -> knownCatalogEntry key /= Nothing && not (List.member key knownCatalogKeys))
+                    |> Expect.equal []
+        , test "every table key is a curated part" <|
+            \_ ->
+                knownCatalogKeys
+                    |> List.filter (\key -> not (List.member key curatedKeys))
+                    |> Expect.equal []
+        , test "every table entry's part field names its own key, beyond the known mismatches" <|
+            \_ ->
+                Expect.equal (List.sort knownKeyMismatches) (List.sort keyMismatches)
         , test "glass decor entries have no connections and no boxes (Health skips them)" <|
             \_ ->
                 decorWithoutBox

@@ -7,15 +7,18 @@ jumper and Technic exemptions, overlaps, glue, determinism, and the studio's
 
 import Dict
 import Expect
+import LDraw.Connectivity as Connectivity
 import LDraw.Document as Document exposing (Document)
 import LDraw.Parser as Parser
 import LDraw.Resolve exposing (PartCache, PartStatus(..))
+import LDraw.Types exposing (LDrawLine(..))
 import LDraw.Writer as Writer
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3
 import Render.Instanced as Instanced
 import Set
 import Studio.Core as Core
+import Studio.DragPlane as DragPlane
 import Studio.Edit as Edit exposing (Command(..))
 import Studio.HashPayload as HashPayload
 import Studio.Health as Health exposing (FixReason(..), Issue(..))
@@ -32,6 +35,7 @@ suite =
         , planTests
         , coreTests
         , ghostTests
+        , boxAgreementTests
         ]
 
 
@@ -101,6 +105,109 @@ ghostTests =
                     , \_ -> Expect.equal True (Dict.isEmpty ghosts.chunkIndex)
                     ]
                     ()
+        ]
+
+
+{-| Health and the studio's drags judge overlaps with the same boxes: every box
+of `Connectivity.collisionBoxes` (P5 all-box collision), and for an untabled
+part its loaded geometry's bounds (`Connectivity.geometryBounds`).
+-}
+boxAgreementTests : Test
+boxAgreementTests =
+    let
+        probe =
+            "3024.dat"
+
+        noLines _ =
+            Nothing
+
+        verdicts ( part, ( x, y, z ) ) =
+            let
+                partConn =
+                    Connectivity.extractPartConnectivity part noLines
+
+                probeMat =
+                    Mat4.makeTranslate3 x y z
+
+                probeBoxes =
+                    Connectivity.placementBoxes 1 probeMat (Connectivity.extractPartConnectivity probe noLines)
+
+                health =
+                    List.any isOverlap (Health.check noParts (lines [ brick part 0 0 0, brick probe x y z ]) Set.empty)
+
+                studio =
+                    not (List.isEmpty (Connectivity.checkCollisions 0.5 probeBoxes (Connectivity.placementBoxes 0 Mat4.identity partConn)))
+
+                firstBoxOnly =
+                    not (List.isEmpty (Connectivity.checkCollisions 0.5 probeBoxes [ ( 0, Mat4.identity, Connectivity.restBox partConn ) ]))
+            in
+            ( part, ( health, studio, firstBoxOnly ) )
+
+        -- a 1 x 1 plate inside each part's second (or later) box only
+        cases =
+            [ ( "3641.dat", ( 20, -4, 0 ) )
+            , ( "32526.dat", ( 30, -4, 80 ) )
+            , ( "15070.dat", ( 0, 12, -25 ) )
+            , ( "4079.dat", ( 0, -20, 25 ) )
+            , ( "4022.dat", ( 0, 20, -35 ) )
+            ]
+
+        slab =
+            [ Quad { color = 16, p1 = Vec3.vec3 -30 0 -10, p2 = Vec3.vec3 30 0 -10, p3 = Vec3.vec3 30 16 10, p4 = Vec3.vec3 -30 16 10 } ]
+
+        geometryCache =
+            Dict.fromList [ ( "3747.dat", Loaded slab ), ( "4865.dat", Loaded slab ) ]
+    in
+    describe "Health and the studio agree on boxes"
+        [ test "a part in a later box of 3641, 32526, 15070, 4079, 4022 overlaps for both (and not for a first-box-only check)" <|
+            \_ ->
+                List.map verdicts cases
+                    |> Expect.equal (List.map (\( part, _ ) -> ( part, ( True, True, False ) )) cases)
+        , test "untabled parts (3747, 4865) get their geometry bounds in Health and in the studio" <|
+            \_ ->
+                let
+                    resolve name =
+                        case Dict.get name geometryCache of
+                            Just (Loaded ls) ->
+                                Just ls
+
+                            _ ->
+                                Nothing
+
+                    studioBox file =
+                        Connectivity.restBox (Connectivity.extractPartConnectivity file resolve)
+
+                    overlapsAt file x =
+                        List.any isOverlap (Health.check geometryCache (lines [ brick file 0 0 0, brick probe x 4 0 ]) Set.empty)
+                in
+                [ "3747.dat", "4865.dat" ]
+                    |> List.map (\file -> ( studioBox file, overlapsAt file 35, overlapsAt file 45 ))
+                    |> Expect.equal
+                        (List.repeat 2 ( { min = Vec3.vec3 -30 0 -10, max = Vec3.vec3 30 16 10 }, True, False ))
+        , test "a tile turned onto its side is not stud-ruled; upright tiles, 3680, 3937 and 3700 are" <|
+            \_ ->
+                let
+                    ruled file matrix =
+                        Connectivity.isStudRuled (Connectivity.extractPartConnectivity file noLines) matrix
+                in
+                [ ruled "3069b.dat" (Mat4.makeRotate (pi / 2) (Vec3.vec3 1 0 0))
+                , ruled "3069b.dat" Mat4.identity
+                , ruled "3680.dat" Mat4.identity
+                , ruled "3937.dat" Mat4.identity
+                , ruled "54200.dat" Mat4.identity
+                , ruled "3700.dat" Mat4.identity
+                ]
+                    |> Expect.equal [ False, True, True, True, True, True ]
+        , test "a rotated 3069b off the lattice is not Misaligned" <|
+            \_ ->
+                Health.check noParts (lines [ "1 14 3 -10 7 1 0 0 0 0 -1 0 1 0 3069b.dat" ]) Set.empty
+                    |> Expect.equal []
+        , test "the drag rest box is the first box's envelope" <|
+            \_ ->
+                Connectivity.restBox (Connectivity.extractPartConnectivity "15070.dat" noLines)
+                    |> DragPlane.unionBox
+                    << (\b -> [ b.min, b.max ])
+                    |> Expect.equal (Just { min = Vec3.vec3 -10 0 -10, max = Vec3.vec3 10 8 10 })
         ]
 
 
@@ -262,6 +369,40 @@ overlapTests =
                             ]
                 in
                 Expect.equal [] (Health.check noParts doc Set.empty)
+        , test "mated hinge, turntable and ball halves are exempt from overlapping (from their connection points)" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 99009.dat"
+                            , "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 99010.dat"
+                            , "1 14 200 -24 0 1 0 0 0 1 0 0 0 1 3937.dat"
+                            , "1 14 200 -24 0 1 0 0 0 1 0 0 0 1 3938.dat"
+                            , "1 14 400 -24 0 1 0 0 0 1 0 0 0 1 92013.dat"
+                            , "1 14 450 -14 0 1 0 0 0 1 0 0 0 1 6628.dat"
+                            ]
+                in
+                Expect.equal [] (List.filter isOverlap (Health.check noParts doc Set.empty))
+        , test "hinge halves off each other's axis are not exempt" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3937.dat"
+                            , "1 14 0 -24 0 0 0 1 0 1 0 -1 0 0 3938.dat"
+                            ]
+                in
+                Expect.equal [ Overlapping { first = 0, second = 1 } ] (List.filter isOverlap (Health.check noParts doc Set.empty))
+        , test "a tow ball (6628) in a Joint-8 socket's place (14418) is not exempt" <|
+            \_ ->
+                let
+                    doc =
+                        lines
+                            [ "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 14418.dat"
+                            , "1 14 25 -4 0 1 0 0 0 1 0 0 0 1 6628.dat"
+                            ]
+                in
+                Expect.equal True (List.any isOverlap (Health.check noParts doc Set.empty))
         , test "user car with turntable and slightly off-lattice plate is tidied without splitting turntable" <|
             \_ ->
                 let
@@ -413,9 +554,42 @@ technicTests =
                             ]
                 in
                 Expect.equal True (List.any isOverlap (Health.check noParts doc Set.empty))
-        , test "a Technic brick 3700 placed off-grid is exempt from the stud rule" <|
+        , test "a lone Technic brick 3700 placed off-grid is misaligned, as the studio restuds it" <|
             \_ ->
                 lines [ brick "3700.dat" 5 -24 0 ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a lone Technic brick 3700 turned a quarter about Y and placed off-grid is misaligned" <|
+            \_ ->
+                lines [ "1 14 5 -24 5 0 0 -1 0 1 0 1 0 0 3700.dat" ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a Technic brick 3700 off-grid on a pin through its hole is exempt" <|
+            \_ ->
+                lines [ brick "3700.dat" 5 -24 0, brick "2780.dat" 5 -14 0 ]
+                    |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
+        , test "Health.isTechnicJoined: a pin in a 3700 hole, not a 3001 beside it" <|
+            \_ ->
+                let
+                    conn file =
+                        Connectivity.extractPartConnectivity file (\_ -> Nothing)
+                in
+                [ Health.isTechnicJoined ( conn "3700.dat", Mat4.identity ) ( conn "2780.dat", Mat4.makeTranslate3 0 10 0 )
+                , Health.isTechnicJoined ( conn "3700.dat", Mat4.identity ) ( conn "3001.dat", Mat4.makeTranslate3 0 -24 0 )
+                ]
+                    |> Expect.equal [ True, False ]
+        , test "a 2 x 2 round brick 3941 (vertical axle hole) off-grid on a plate is misaligned" <|
+            \_ ->
+                lines [ brick "3020.dat" 0 -8 0, brick "3941.dat" 5 -32 0 ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 1 } ] (Health.check noParts doc Set.empty))
+        , test "a cone 4589 off-grid on the ground is misaligned (control)" <|
+            \_ ->
+                lines [ brick "4589.dat" 5 -24 5 ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a cone 4589 on a vertical axle, off the stud grid, is not misaligned" <|
+            \_ ->
+                lines
+                    [ brick "4589.dat" 5 -24 5
+                    , "1 0 5 -25 5 0 -1 0 1 0 0 0 0 1 3704.dat"
+                    ]
                     |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
         , test "a 16T gear placed slightly offset on an axle pin in a Technic brick snaps flush on the pin rather than lifting out" <|
             \_ ->
