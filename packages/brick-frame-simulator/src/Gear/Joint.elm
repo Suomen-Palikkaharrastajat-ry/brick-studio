@@ -6,6 +6,7 @@ module Gear.Joint exposing
     , alignLinkageCoupler
     , defaultSnapAngle
     , detectJoints
+    , detectJointsAcross
     , detectJointsBetween
     , hingeAxis
     , isBallSocketPart
@@ -29,10 +30,12 @@ closing 1-DOF kinematic loops.
 
 -}
 
+import Dict exposing (Dict)
 import LDraw.Connectivity as Connectivity exposing (BallSize, ConnectionPoint, ConnectionType(..), HingeStyle(..), RotationalJoint(..), WorldConnectionPoint)
 import LDraw.Document exposing (Placement)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
+import Set exposing (Set)
 
 
 {-| The kinematic degree of freedom and constraints of a physical joint.
@@ -43,7 +46,10 @@ type JointType
     | SphericalJoint { coneLimit : Float }
 
 
-{-| A detected mechanical joint between two placements in a model.
+{-| A detected mechanical joint between two placements in a model. `pinOnly`
+is True for a plain Technic pin in a pin hole (no hinge, turntable or ball
+between the two): a pinned part usually has more than one such joint, so the
+studio's rotate tool does not offer it as the part's single joint arc.
 -}
 type alias MechanicalJoint =
     { id : Int
@@ -52,6 +58,7 @@ type alias MechanicalJoint =
     , pivotWorld : Vec3
     , jointType : JointType
     , currentAngle : Float
+    , pinOnly : Bool
     }
 
 
@@ -179,8 +186,11 @@ hingeAxis placement =
             vec3 0 1 0
 
 
-{-| Default angle snapping step in radians: 22.5° for click hinges (their
-clicks), 15° otherwise.
+{-| Default angle snapping step in radians: 22.5° for click hinges (they click
+in 22.5° steps), 15° otherwise. Finger and brick hinges, swivels, turntables,
+balls and pins turn freely, so they get the finer general step; before the
+connection-point rewrite every hinge used 22.5°, which matched only the
+click hinges.
 -}
 defaultSnapAngle : String -> Float
 defaultSnapAngle partName =
@@ -228,12 +238,42 @@ points, parallel axes). `parentPlacementId` is the first placement's.
 -}
 detectJointsBetween : Placement -> Placement -> Maybe MechanicalJoint
 detectJointsBetween p1 p2 =
-    jointBetween ( p1, worldJointPoints p1 ) ( p2, worldJointPoints p2 )
+    jointBetween ( p1, worldJointPoints jointPoints p1 ) ( p2, worldJointPoints jointPoints p2 )
 
 
-worldJointPoints : Placement -> List WorldConnectionPoint
-worldJointPoints placement =
-    List.map (Connectivity.transformPoint placement.matrix placement.id) (jointPoints placement.part)
+worldJointPoints : (String -> List ConnectionPoint) -> Placement -> List WorldConnectionPoint
+worldJointPoints pointsOf placement =
+    List.map (Connectivity.transformPoint placement.matrix placement.id) (pointsOf placement.part)
+
+
+{-| `jointPoints` looked up once per distinct part name of `placements`.
+-}
+jointPointsTable : List Placement -> String -> List ConnectionPoint
+jointPointsTable placements =
+    let
+        table : Dict String (List ConnectionPoint)
+        table =
+            List.foldl
+                (\p acc ->
+                    if Dict.member p.part acc then
+                        acc
+
+                    else
+                        Dict.insert p.part (jointPoints p.part) acc
+                )
+                Dict.empty
+                placements
+    in
+    \name -> Dict.get name table |> Maybe.withDefault []
+
+
+{-| Each placement with its world joint points; parts without any are skipped.
+-}
+withJointPoints : (String -> List ConnectionPoint) -> List Placement -> List ( Placement, List WorldConnectionPoint )
+withJointPoints pointsOf placements =
+    placements
+        |> List.filter (\p -> not (List.isEmpty (pointsOf p.part)))
+        |> List.map (\p -> ( p, worldJointPoints pointsOf p ))
 
 
 jointBetween : ( Placement, List WorldConnectionPoint ) -> ( Placement, List WorldConnectionPoint ) -> Maybe MechanicalJoint
@@ -257,21 +297,22 @@ jointBetween ( p1, points1 ) ( p2, points2 ) =
                 |> List.head
                 |> Maybe.map (\( a, _ ) -> ( a, RevoluteJoint { axis = a.worldNormal, limits = Nothing } ))
 
-        make ( point, jointType ) =
+        make pinOnly ( point, jointType ) =
             { id = 0
             , parentPlacementId = p1.id
             , childPlacementId = p2.id
             , pivotWorld = point.worldPosition
             , jointType = jointType
             , currentAngle = 0.0
+            , pinOnly = pinOnly
             }
     in
     case rotational of
         Just found ->
-            Just (make found)
+            Just (make False found)
 
         Nothing ->
-            Maybe.map make pinned
+            Maybe.map (make True) pinned
 
 
 jointTypeOf : RotationalJoint -> Vec3 -> JointType
@@ -338,11 +379,8 @@ pinSeated a b =
 detectJoints : List Placement -> List MechanicalJoint
 detectJoints placements =
     let
-        -- Each placement's joint points once; parts without any are skipped.
         withPoints =
-            placements
-                |> List.map (\p -> ( p, worldJointPoints p ))
-                |> List.filter (\( _, points ) -> not (List.isEmpty points))
+            withJointPoints (jointPointsTable placements) placements
                 |> List.indexedMap Tuple.pair
 
         pairs =
@@ -361,6 +399,37 @@ detectJoints placements =
                 withPoints
     in
     List.indexedMap (\idx joint -> { joint | id = idx }) pairs
+
+
+{-| The joints between a placement whose id is in `ids` and one whose id is
+not: what holds a selection to the rest of the model. Only those pairs are
+compared (selected × rest, not every pair), and each part's joint points are
+looked up once per name, so the rotate tool can ask on every frame. The parent
+is the placement in `ids`; ids number the joints in order.
+-}
+detectJointsAcross : Set Int -> List Placement -> List MechanicalJoint
+detectJointsAcross ids placements =
+    let
+        ( inside, outside ) =
+            List.partition (\p -> Set.member p.id ids) placements
+
+        pointsOf =
+            jointPointsTable placements
+
+        insidePoints =
+            withJointPoints pointsOf inside
+    in
+    if List.isEmpty insidePoints then
+        []
+
+    else
+        let
+            outsidePoints =
+                withJointPoints pointsOf outside
+        in
+        insidePoints
+            |> List.concatMap (\a -> List.filterMap (jointBetween a) outsidePoints)
+            |> List.indexedMap (\idx joint -> { joint | id = idx })
 
 
 {-| Compute the exact angle in radians to rotate around `(pivot, axis)` to bring

@@ -3577,6 +3577,14 @@ currentHandles model =
 
 
 {-| The rotational arc handles for the current selection when the rotate tool is active.
+
+A single arc about a joint's axis replaces the X/Y/Z arcs when the selection is
+held to the rest of the model by a hinge or turntable (`Joint.detectJointsAcross`:
+only joints with exactly one side selected, so selecting both halves gives the
+free arcs) and every such joint turns about the same line. Plain Technic pin
+joints never give a joint arc: a pinned part usually sits on several pins, so
+its free arcs stay.
+
 -}
 currentArcHandles : Model -> List ArcHandle
 currentArcHandles model =
@@ -3595,20 +3603,6 @@ currentArcHandles model =
 
             Nothing ->
                 let
-                    activePlacements =
-                        Document.placementsOf model.context.activeSubmodel model.document
-
-                    joints =
-                        Joint.detectJoints activePlacements
-
-                    selectedJoints =
-                        List.filter
-                            (\j ->
-                                Set.member j.parentPlacementId model.selection
-                                    || Set.member j.childPlacementId model.selection
-                            )
-                            joints
-
                     accum =
                         case List.reverse model.context.path of
                             head :: _ ->
@@ -3617,33 +3611,72 @@ currentArcHandles model =
                             [] ->
                                 Mat4.identity
                 in
-                case selectedJoints of
-                    firstJoint :: _ ->
-                        case firstJoint.jointType of
-                            Joint.RevoluteJoint rev ->
-                                case
-                                    Gizmo.jointArcHandleWithFrame
-                                        accum
-                                        model.viewport.camera
-                                        model.viewport.width
-                                        model.viewport.height
-                                        firstJoint.pivotWorld
-                                        rev.axis
-                                of
-                                    Just handle ->
-                                        [ handle ]
+                case jointArc model of
+                    Just ( pivot, axis ) ->
+                        case
+                            Gizmo.jointArcHandleWithFrame
+                                accum
+                                model.viewport.camera
+                                model.viewport.width
+                                model.viewport.height
+                                pivot
+                                axis
+                        of
+                            Just handle ->
+                                [ handle ]
 
-                                    Nothing ->
-                                        defaultArcHandles model
-
-                            _ ->
+                            Nothing ->
                                 defaultArcHandles model
 
-                    [] ->
+                    Nothing ->
                         defaultArcHandles model
 
     else
         []
+
+
+{-| The pivot and axis of the one hinge-like joint line that holds the
+selection to the rest of the active submodel (see `currentArcHandles`).
+-}
+jointArc : Model -> Maybe ( Vec3.Vec3, Vec3.Vec3 )
+jointArc model =
+    let
+        revolute joint =
+            case joint.jointType of
+                Joint.RevoluteJoint rev ->
+                    Just ( joint.pivotWorld, rev.axis )
+
+                _ ->
+                    Nothing
+
+        joints =
+            Joint.detectJointsAcross model.selection
+                (Document.placementsOf model.context.activeSubmodel model.document)
+                |> List.filter (not << .pinOnly)
+
+        sameLine ( pivot, axis ) ( otherPivot, otherAxis ) =
+            let
+                offset =
+                    Vec3.sub otherPivot pivot
+
+                along =
+                    Vec3.dot offset axis
+            in
+            abs (Vec3.dot axis otherAxis)
+                > 0.99
+                && Vec3.length (Vec3.sub offset (Vec3.scale along axis))
+                < 1.0
+    in
+    case List.map revolute joints of
+        (Just first) :: rest ->
+            if List.all (Maybe.map (sameLine first) >> Maybe.withDefault False) rest then
+                Just first
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
 
 
 defaultArcHandles : Model -> List ArcHandle

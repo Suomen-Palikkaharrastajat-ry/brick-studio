@@ -93,6 +93,7 @@ suite =
         , commitSuite
         , glueSuite
         , i18nSuite
+        , jointArcSuite
         , test "starts with an empty document that is ready to show" <|
             \_ ->
                 Expect.all
@@ -4195,4 +4196,79 @@ i18nSuite =
                     |> Query.fromHtml
                     |> Query.find [ Selector.attribute (HtmlAttr.id "export-button") ]
                     |> Query.has [ Selector.attribute (HtmlAttr.title "Vie") ]
+        ]
+
+
+
+-- ── Rotate tool joint arcs ────────────────────────────────────────────────────
+
+
+{-| A workspace with `file` loaded (parts not fetched: joints come from the table).
+-}
+jointModel : String -> Workspace.Model
+jointModel file =
+    start
+        |> step (FileTextReceived file)
+        |> step (ViewportMsg (Viewport.WindowResize 800 600))
+
+
+{-| A Technic brick 3700 with a 3673 pin in its hole (0, 10, 0), turned onto Z.
+-}
+pinnedFile : String
+pinnedFile =
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 10 0 0 0 -1 0 1 0 1 0 0 3673.dat\n"
+
+
+{-| A hinge brick base 3937 and top 3938 mated at the shared origin (axis X).
+-}
+hingeFile : String
+hingeFile =
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3937.dat\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3938.dat\n"
+
+
+rotateArcs : Workspace.Model -> List Gizmo.ArcHandle
+rotateArcs model =
+    Workspace.currentArcHandles (step (UseTool RotateTool) model)
+
+
+jointArcSuite : Test
+jointArcSuite =
+    describe "rotate tool joint arcs"
+        [ test "a pinned Technic brick keeps its X, Y and Z arcs" <|
+            \_ ->
+                jointModel pinnedFile
+                    |> step (SelectPlacement 0 False)
+                    |> rotateArcs
+                    |> List.map .axisKind
+                    |> Expect.equal [ Just AxisX, Just AxisY, Just AxisZ ]
+        , test "the pin in it keeps its X, Y and Z arcs too" <|
+            \_ ->
+                jointModel pinnedFile
+                    |> step (SelectPlacement 1 False)
+                    |> rotateArcs
+                    |> List.map .axisKind
+                    |> Expect.equal [ Just AxisX, Just AxisY, Just AxisZ ]
+        , test "a hinge brick top alone turns on one arc about the hinge axis" <|
+            \_ ->
+                case
+                    jointModel hingeFile
+                        |> step (SelectPlacement 1 False)
+                        |> rotateArcs
+                of
+                    [ arc ] ->
+                        Expect.all
+                            [ \a -> Expect.equal Nothing a.axisKind
+                            , \a -> Expect.atLeast 0.999 (abs (Vec3.getX a.axis))
+                            ]
+                            arc
+
+                    arcs ->
+                        Expect.fail ("expected one joint arc, got " ++ String.fromInt (List.length arcs))
+        , test "both hinge halves selected turn freely on X, Y and Z arcs" <|
+            \_ ->
+                jointModel hingeFile
+                    |> step SelectAll
+                    |> rotateArcs
+                    |> List.map .axisKind
+                    |> Expect.equal [ Just AxisX, Just AxisY, Just AxisZ ]
         ]

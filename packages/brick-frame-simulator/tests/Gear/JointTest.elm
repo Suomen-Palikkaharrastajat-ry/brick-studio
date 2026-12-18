@@ -9,6 +9,7 @@ import Gear.Joint as Joint exposing (JointType(..), MechanicalJoint)
 import LDraw.Document exposing (Placement)
 import Math.Matrix4 as Mat4 exposing (Mat4)
 import Math.Vector3 as Vec3 exposing (Vec3, vec3)
+import Set
 import Test exposing (Test, describe, test)
 
 
@@ -221,6 +222,33 @@ suite =
                         ]
                         |> List.map (\j -> ( j.id, j.parentPlacementId, j.childPlacementId ))
                         |> Expect.equal [ ( 0, 1, 2 ), ( 1, 3, 4 ) ]
+            , test "detectJointsAcross pairs only selected placements with the rest" <|
+                \_ ->
+                    Joint.detectJointsAcross (Set.fromList [ 2, 3 ])
+                        [ makePlacement 0 "3001.dat" Mat4.identity
+                        , makePlacement 1 "3937.dat" Mat4.identity
+                        , makePlacement 2 "3938.dat" Mat4.identity
+                        , makePlacement 3 "3680.dat" (Mat4.makeTranslate3 100 0 0)
+                        , makePlacement 4 "3679.dat" (Mat4.makeTranslate3 100 0 0)
+                        , makePlacement 5 "3937.dat" (Mat4.makeTranslate3 300 0 0)
+                        , makePlacement 6 "3938.dat" (Mat4.makeTranslate3 300 0 0)
+                        ]
+                        |> List.map (\j -> ( j.id, j.parentPlacementId, j.childPlacementId ))
+                        |> Expect.equal [ ( 0, 2, 1 ), ( 1, 3, 4 ) ]
+            , test "detectJointsAcross finds nothing when both halves are selected" <|
+                \_ ->
+                    Joint.detectJointsAcross (Set.fromList [ 0, 1 ])
+                        [ makePlacement 0 "3937.dat" Mat4.identity
+                        , makePlacement 1 "3938.dat" Mat4.identity
+                        ]
+                        |> Expect.equal []
+            , test "a pin joint is pinOnly, a hinge is not" <|
+                \_ ->
+                    [ between ( "3700.dat", Mat4.identity ) ( "3673.dat", Mat4.mul (Mat4.makeTranslate3 0 10 0) (Mat4.makeRotate (-pi / 2) (vec3 0 1 0)) )
+                    , between ( "3937.dat", Mat4.identity ) ( "3938.dat", Mat4.identity )
+                    ]
+                        |> List.map (Maybe.map .pinOnly)
+                        |> Expect.equal [ Just True, Just False ]
             ]
         , describe "Linkage alignment solver"
             [ test "calculates exact rotation angle to align moving pin with target hole" <|
