@@ -15,8 +15,11 @@ as close as possible to the selected parts (or the middle of the build), with
 as many of its anti-studs on studs as it can, and without running into any
 part. A part with no anti-studs rests on top of the selection (or the build);
 with `hangClips`, a part that holds a bar (a clip or a hollow-stud bar hole)
-hangs on a selected (or the first) mast. The part is never rotated: the player
-turns it after.
+hangs on a selected (or the first) mast. The part keeps its orientation, except
+that one which fits on no free studs as it is but does a quarter turn about
+the vertical goes on them turned (a 2 x 4 brick across a deck only two studs
+wide between big tyres); the player turns it after. A turntable top goes onto
+a free turntable base of its size.
 
 This is the drop placement brick-racer, brick-sails and brick-city each kept a
 copy of (`localInfo` / `worldPoints` / `worldBox` / `studSpot` / `restOn`, plus
@@ -320,11 +323,14 @@ place options lookup { everything, selected } partFile =
             else
                 Nothing
     in
-    case hung of
-        Just m ->
+    case ( hung, onTurntableBase lookup { everything = everything, selected = selected } partFile target ) of
+        ( Just m, _ ) ->
             m
 
-        Nothing ->
+        ( Nothing, Just m ) ->
+            m
+
+        ( Nothing, Nothing ) ->
             if List.isEmpty newPart.antiStuds then
                 restOn options lookup aimAt newPart target
 
@@ -334,7 +340,145 @@ place options lookup { everything, selected } partFile =
                         Mat4.makeTranslate translation
 
                     Nothing ->
-                        restOn options lookup everything newPart target
+                        case studSpot options lookup everything (turnInfo newPart) target of
+                            Just translation ->
+                                Mat4.mul (Mat4.makeTranslate translation) quarterTurn
+
+                            Nothing ->
+                                restOn options lookup everything newPart target
+
+
+{-| Where a turntable top (a part with a `TurntableTop` point) goes: onto a free
+turntable base of its size (an upward `TurntableBase` point no top sits on),
+a selected one first, else the one nearest the target. The two points meet,
+so the halves are mated; with no free base, `Nothing`.
+-}
+onTurntableBase : Lookup -> { everything : List WorldPart, selected : List WorldPart } -> String -> Vec3 -> Maybe Mat4
+onTurntableBase lookup { everything, selected } partFile target =
+    let
+        topPoint =
+            (lookup partFile).connections
+                |> List.filterMap
+                    (\c ->
+                        case c.connType of
+                            TurntableTop size ->
+                                Just ( size, c.localPosition )
+
+                            _ ->
+                                Nothing
+                    )
+                |> List.head
+
+        turntablePoints pick parts =
+            parts
+                |> List.concatMap
+                    (\wp ->
+                        (lookup wp.part).connections
+                            |> List.filterMap
+                                (\c ->
+                                    pick c.connType
+                                        |> Maybe.map
+                                            (\size ->
+                                                let
+                                                    position =
+                                                        Mat4.transform wp.matrix c.localPosition
+                                                in
+                                                { size = size
+                                                , position = position
+                                                , normal = Vec3.sub (Mat4.transform wp.matrix (Vec3.add c.localPosition c.normal)) position
+                                                }
+                                            )
+                                )
+                    )
+
+        bases =
+            turntablePoints
+                (\t ->
+                    case t of
+                        TurntableBase size ->
+                            Just size
+
+                        _ ->
+                            Nothing
+                )
+
+        taken =
+            turntablePoints
+                (\t ->
+                    case t of
+                        TurntableTop size ->
+                            Just size
+
+                        _ ->
+                            Nothing
+                )
+                everything
+                |> List.map (.position >> key)
+                |> Set.fromList
+
+        freeBases size parts =
+            bases parts
+                |> List.filter (\b -> b.size == size && Vec3.getY b.normal < -0.7 && not (Set.member (key b.position) taken))
+                |> List.sortBy (\b -> horizontalDistance b.position target)
+    in
+    topPoint
+        |> Maybe.andThen
+            (\( size, local ) ->
+                (case freeBases size selected of
+                    [] ->
+                        freeBases size everything
+
+                    some ->
+                        some
+                )
+                    |> List.head
+                    |> Maybe.map (\b -> Mat4.makeTranslate (Vec3.sub b.position local))
+            )
+
+
+{-| A quarter turn about the vertical (Y) axis, exactly: (x, y, z) goes to
+(z, y, -x), LDraw's `0 0 1 0 1 0 -1 0 0`.
+-}
+quarterTurn : Mat4
+quarterTurn =
+    Mat4.fromRecord
+        { m11 = 0
+        , m12 = 0
+        , m13 = 1
+        , m14 = 0
+        , m21 = 0
+        , m22 = 1
+        , m23 = 0
+        , m24 = 0
+        , m31 = -1
+        , m32 = 0
+        , m33 = 0
+        , m34 = 0
+        , m41 = 0
+        , m42 = 0
+        , m43 = 0
+        , m44 = 1
+        }
+
+
+{-| A part's `LocalInfo` after `quarterTurn`.
+-}
+turnInfo : LocalInfo -> LocalInfo
+turnInfo info =
+    let
+        turnPoint v =
+            vec3 (Vec3.getZ v) (Vec3.getY v) -(Vec3.getX v)
+
+        turnBox b =
+            { min = vec3 (Vec3.getZ b.min) (Vec3.getY b.min) -(Vec3.getX b.max)
+            , max = vec3 (Vec3.getZ b.max) (Vec3.getY b.max) -(Vec3.getX b.min)
+            }
+    in
+    { info
+        | antiStuds = List.map turnPoint info.antiStuds
+        , box = turnBox info.box
+        , boxes = List.map turnBox info.boxes
+    }
 
 
 {-| Whether a box is a thin upright bar (a mast): at most one stud across and

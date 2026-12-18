@@ -53,6 +53,31 @@ customCache =
         ]
 
 
+{-| A quarter turn about Y: `1` is LDraw's `0 0 1 0 1 0 -1 0 0`, `-1` the other
+way.
+-}
+quarter : Float -> Mat4
+quarter sign =
+    Mat4.fromRecord
+        { m11 = 0
+        , m12 = 0
+        , m13 = sign
+        , m14 = 0
+        , m21 = 0
+        , m22 = 1
+        , m23 = 0
+        , m24 = 0
+        , m31 = -sign
+        , m32 = 0
+        , m33 = 0
+        , m34 = 0
+        , m41 = 0
+        , m42 = 0
+        , m43 = 0
+        , m44 = 1
+        }
+
+
 place : DropPlacement.Lookup -> List WorldPart -> List WorldPart -> String -> ( Float, Float, Float )
 place lookup everything selected file =
     DropPlacement.place DropPlacement.defaultOptions lookup { everything = everything, selected = selected } file
@@ -151,6 +176,60 @@ suite =
                     |> origin
                     |> (\( x, _, _ ) -> x)
                     |> Expect.equal 40
+        , test "a part that fits on no free studs as it is goes on them turned a quarter (a 2 x 4 across a narrow deck between big tyres)" <|
+            \_ ->
+                let
+                    -- alpine-crawler's deck: a 2 x 8 plate lying along Z, its tyres
+                    -- (r 46) rising above it and reaching in to |x| = 23.
+                    turned x0 y0 z0 =
+                        Mat4.mul (Mat4.makeTranslate3 x0 y0 z0) (quarter 1)
+
+                    tyre x z =
+                        { part = "56891.dat"
+                        , matrix =
+                            Mat4.mul (Mat4.makeTranslate3 x 5 z)
+                                (quarter
+                                    (if x > 0 then
+                                        -1
+
+                                     else
+                                        1
+                                    )
+                                )
+                        }
+
+                    build =
+                        [ { part = "3034.dat", matrix = turned 0 -24 0 }, tyre 40 60, tyre -40 60, tyre 40 -60, tyre -40 -60 ]
+
+                    m =
+                        DropPlacement.place DropPlacement.defaultOptions DropPlacement.catalogLookup { everything = build, selected = [] } "3001.dat"
+
+                    centre =
+                        Mat4.transform m (vec3 0 0 0)
+
+                    -- the brick's long axis (its local X) in the world
+                    longAxis =
+                        Vec3.sub (Mat4.transform m (vec3 1 0 0)) centre
+                in
+                ( Vec3.getY centre, ( round (Vec3.getX longAxis), round (Vec3.getZ longAxis) ) )
+                    |> Expect.equal ( -48, ( 0, -1 ) )
+        , test "a turntable top goes onto the free turntable base, not the capped one" <|
+            \_ ->
+                let
+                    build =
+                        [ at "3034.dat" 0 0 0
+                        , at "3680.dat" -60 -8 0
+                        , at "3679.dat" -60 -8 0
+                        , at "3680.dat" 60 -8 0
+                        ]
+                in
+                place DropPlacement.catalogLookup build [] "3679.dat"
+                    |> Expect.equal ( 60, -8, 0 )
+        , test "a turntable top with no free base rests on the build" <|
+            \_ ->
+                place DropPlacement.catalogLookup [ at "3680.dat" 0 -8 0, at "3679.dat" 0 -8 0 ] [] "3679.dat"
+                    |> (\( _, y, _ ) -> y < -8)
+                    |> Expect.equal True
         , test "dropMatrix does not aim at a selected submodel reference" <|
             \_ ->
                 let
