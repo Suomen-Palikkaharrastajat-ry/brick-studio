@@ -18,6 +18,8 @@ module LDraw.Connectivity exposing
     , checkCollisions
     , classifyPrimitive
     , collisionBoxes
+    , connectivityIn
+    , connectivityTable
     , defaultBox
     , defaultSnapDistance
     , effectiveEnvelope
@@ -2362,6 +2364,36 @@ extractPartConnectivity partName lineResolver =
 
         Nothing ->
             extractFallbackConnectivity partName lineResolver
+
+
+{-| `extractPartConnectivity` for each distinct name of `names`, worked out once:
+a drag or a placement pass looks parts up in it (`connectivityIn`) instead of
+walking an untabled part's geometry again for every placement and every event.
+-}
+connectivityTable : (String -> Maybe (List LDrawLine)) -> List String -> Dict String PartConnectivity
+connectivityTable lineResolver names =
+    List.foldl
+        (\name table ->
+            if Dict.member name table then
+                table
+
+            else
+                Dict.insert name (extractPartConnectivity name lineResolver) table
+        )
+        Dict.empty
+        names
+
+
+{-| A part's connectivity from a `connectivityTable`, else worked out now.
+-}
+connectivityIn : Dict String PartConnectivity -> (String -> Maybe (List LDrawLine)) -> String -> PartConnectivity
+connectivityIn table lineResolver name =
+    case Dict.get name table of
+        Just conn ->
+            conn
+
+        Nothing ->
+            extractPartConnectivity name lineResolver
 
 
 {-| Connectivity read from a part's geometry, ignoring its own table entry:

@@ -110,6 +110,7 @@ import LDraw.Connectivity as Connectivity
     exposing
         ( BoundingBox3D
         , CollisionMode(..)
+        , PartConnectivity
         , SnapCandidate
         , SnapGuide(..)
         , SnapPriority(..)
@@ -309,6 +310,11 @@ type alias Model =
     , preview : List Health.Fix
     , clipboard : Maybe { items : List Edit.NewPart, pasteCount : Int }
     , pasteEnabled : Bool
+
+    -- Each part name's connectivity, worked out when a drag starts
+    -- (`Connectivity.connectivityTable`), so drag events do not walk an
+    -- untabled part's geometry again (`dragConn`).
+    , dragConns : Dict String PartConnectivity
     }
 
 
@@ -432,6 +438,7 @@ init config =
             , preview = []
             , clipboard = Nothing
             , pasteEnabled = True
+            , dragConns = Dict.empty
             }
 
         ( finalModel, extraCmds, _ ) =
@@ -2139,17 +2146,35 @@ partBox part model =
 else its connectivity envelope, else a 1×1 brick.
 -}
 partLocalBox : (String -> Maybe (List LDrawLine)) -> String -> Model -> DragPlane.Box
-partLocalBox resolveLines part model =
+partLocalBox resolveLines =
+    partLocalBoxWith (\name -> Connectivity.extractPartConnectivity name resolveLines)
+
+
+{-| `partLocalBox` with the connectivity looked up by `connOf` (a drag's `dragConn`).
+-}
+partLocalBoxWith : (String -> PartConnectivity) -> String -> Model -> DragPlane.Box
+partLocalBoxWith connOf part model =
     case model.viewport.instancedScene |> Maybe.andThen (\scene -> Dict.get part scene.parts) of
         Just mesh ->
             { min = mesh.boundsMin, max = mesh.boundsMax }
 
         Nothing ->
-            let
-                conn =
-                    Connectivity.extractPartConnectivity part resolveLines
-            in
-            Connectivity.restBox conn
+            Connectivity.restBox (connOf part)
+
+
+{-| The connectivity of every part name in the document, for `dragConns`.
+-}
+dragConnsFor : Model -> Dict String PartConnectivity
+dragConnsFor model =
+    Connectivity.connectivityTable (resolvedLines model)
+        (List.map .part (Document.mainPlacements model.document))
+
+
+{-| A part's connectivity during a drag: from `dragConns`, else worked out now.
+-}
+dragConn : Model -> String -> PartConnectivity
+dragConn model =
+    Connectivity.connectivityIn model.dragConns (resolvedLines model)
 
 
 {-| Slide the camera onto the selection (`Viewport.pivotOn`), for an explicit
@@ -2971,6 +2996,7 @@ handleViewportEvent event ( model, cmds, outEvents ) =
                     ( { pressModel
                         | viewport = Viewport.captureDrag model.viewport
                         , drag = Just drag
+                        , dragConns = dragConnsFor pressModel
                         , selection = dragSel
                         , inFlightRotationStep = 0
                         , snapRotationStep = 0
@@ -3356,10 +3382,10 @@ dwellStep drag grab model =
                     resolvedLines model
 
                 leadConn =
-                    Connectivity.extractPartConnectivity leadP.part resolveLines
+                    dragConn model leadP.part
 
                 placementBox p =
-                    DragPlane.worldBox p.matrix (partLocalBox resolveLines p.part model)
+                    DragPlane.worldBox p.matrix (partLocalBoxWith (dragConn model) p.part model)
 
                 footprint =
                     originalPlacements
@@ -3498,10 +3524,10 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     resolvedLines model
 
                 leadConn =
-                    Connectivity.extractPartConnectivity leadP.part resolveLines
+                    dragConn model leadP.part
 
                 placementBox p =
-                    DragPlane.worldBox p.matrix (partLocalBox resolveLines p.part model)
+                    DragPlane.worldBox p.matrix (partLocalBoxWith (dragConn model) p.part model)
 
                 footprint =
                     originalPlacements
@@ -3567,7 +3593,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                         |> List.filter (\p -> not (List.member p.id drag.ids))
 
                 connOf placement =
-                    Connectivity.extractPartConnectivity placement.part resolveLines
+                    dragConn model placement.part
 
                 sceneBoxes =
                     List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
@@ -3646,7 +3672,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
 
                     targetConnections =
                         List.map
-                            (\targetP -> ( targetP, (Connectivity.extractPartConnectivity targetP.part resolveLines).connections ))
+                            (\targetP -> ( targetP, (dragConn model targetP.part).connections ))
                             otherPlacements
 
                     targetWorldPoints =

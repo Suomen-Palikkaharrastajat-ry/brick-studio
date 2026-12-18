@@ -58,6 +58,7 @@ import LDraw.Connectivity as Connectivity
         ( BoundingBox3D
         , CollisionMode(..)
         , ConnectionPoint
+        , PartConnectivity
         , SnapCandidate
         , SnapGuide(..)
         , WorldConnectionPoint
@@ -212,6 +213,11 @@ type alias Model =
     , fineMove : Bool
     , clipboard : Maybe { items : List Edit.NewPart, pasteCount : Int }
     , language : Language
+
+    -- Each part name's connectivity, worked out when a drag starts
+    -- (`Connectivity.connectivityTable`), so drag events do not walk an
+    -- untabled part's geometry again (`dragConn`).
+    , dragConns : Dict String PartConnectivity
     }
 
 
@@ -430,6 +436,7 @@ init flags =
             , fineMove = False
             , clipboard = Nothing
             , language = Maybe.map I18n.fromString flags.language |> Maybe.withDefault I18n.defaultLanguage
+            , dragConns = Dict.empty
             }
 
         ( opened, openCmd ) =
@@ -1794,6 +1801,7 @@ updatePage msg model =
                             | document = docWithPart
                             , viewport = capturedViewport
                             , drag = Just drag
+                            , dragConns = dragConnsFor { armedModel | document = docWithPart }
                             , selection = Set.singleton newId
                             , inFlightRotationStep = 0
                             , snapRotationStep = 0
@@ -2378,8 +2386,12 @@ placeArmedPart part ( x, y ) model =
                     otherPlacements =
                         Document.placementsOf model.context.activeSubmodel model.document
 
+                    -- Each part name worked out once for this drop.
+                    conns =
+                        Connectivity.connectivityTable resolveLines (List.map .part otherPlacements)
+
                     connOf placement =
-                        Connectivity.extractPartConnectivity placement.part resolveLines
+                        Connectivity.connectivityIn conns resolveLines placement.part
 
                     sceneBoxes =
                         List.concatMap (\p -> Connectivity.placementBoxes p.id p.matrix (connOf p)) otherPlacements
@@ -2397,7 +2409,7 @@ placeArmedPart part ( x, y ) model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            connOf targetP
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
@@ -3210,6 +3222,7 @@ handleEvent event ( model, cmds ) =
                     ( { pressModel
                         | viewport = Viewport.captureDrag model.viewport
                         , drag = Just drag
+                        , dragConns = dragConnsFor pressModel
                         , selection = Set.fromList drag.ids
                         , inFlightRotationStep = 0
                         , snapRotationStep = 0
@@ -4064,7 +4077,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                             Nothing
 
                 leadConn =
-                    Connectivity.extractPartConnectivity leadP.part resolveLines
+                    dragConn model leadP.part
 
                 accum =
                     case List.reverse model.context.path of
@@ -4075,7 +4088,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                             Mat4.identity
 
                 placementBox p =
-                    DragPlane.worldBox (Mat4.mul accum p.matrix) (partLocalBox resolveLines p.part model)
+                    DragPlane.worldBox (Mat4.mul accum p.matrix) (partLocalBoxWith (dragConn model) p.part model)
 
                 footprint =
                     originalPlacements
@@ -4201,7 +4214,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                     Edit.apply (SetMatrix draggedSurfaceUpdates) baseDoc
 
                 connOf placement =
-                    Connectivity.extractPartConnectivity placement.part resolveLines
+                    dragConn model placement.part
 
                 otherPlacements =
                     Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
@@ -4259,7 +4272,7 @@ movePlaneDrag initialDrag grab ( x, y ) model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            dragConn model targetP.part
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
@@ -4344,17 +4357,47 @@ movePlaneDrag initialDrag grab ( x, y ) model =
 else its connectivity envelope, else a 1×1 brick.
 -}
 partLocalBox : (String -> Maybe (List LDrawLine)) -> String -> Model -> DragPlane.Box
-partLocalBox resolveLines part model =
+partLocalBox resolveLines =
+    partLocalBoxWith (\name -> Connectivity.extractPartConnectivity name resolveLines)
+
+
+{-| `partLocalBox` with the connectivity looked up by `connOf` (a drag's `dragConn`).
+-}
+partLocalBoxWith : (String -> PartConnectivity) -> String -> Model -> DragPlane.Box
+partLocalBoxWith connOf part model =
     case model.viewport.instancedScene |> Maybe.andThen (\scene -> Dict.get part scene.parts) of
         Just mesh ->
             { min = mesh.boundsMin, max = mesh.boundsMax }
 
         Nothing ->
-            let
-                conn =
-                    Connectivity.extractPartConnectivity part resolveLines
-            in
-            Connectivity.restBox conn
+            Connectivity.restBox (connOf part)
+
+
+{-| A part's lines from the viewport's part cache, if loaded.
+-}
+loadedLines : Model -> String -> Maybe (List LDrawLine)
+loadedLines model name =
+    case Dict.get name model.viewport.partCache of
+        Just (Resolve.Loaded lines) ->
+            Just lines
+
+        _ ->
+            Nothing
+
+
+{-| The connectivity of every part name in the active submodel, for `dragConns`.
+-}
+dragConnsFor : Model -> Dict String PartConnectivity
+dragConnsFor model =
+    Connectivity.connectivityTable (loadedLines model)
+        (List.map .part (Document.placementsOf model.context.activeSubmodel model.document))
+
+
+{-| A part's connectivity during a drag: from `dragConns`, else worked out now.
+-}
+dragConn : Model -> String -> PartConnectivity
+dragConn model =
+    Connectivity.connectivityIn model.dragConns (loadedLines model)
 
 
 {-| Move the dragged parts by `delta` (document space) from where the drag
@@ -4392,7 +4435,7 @@ applyDragDelta drag amount point delta model =
                     Nothing
 
         connOf placement =
-            Connectivity.extractPartConnectivity placement.part resolveLines
+            dragConn model placement.part
 
         otherPlacements =
             Document.placementsOf model.context.activeSubmodel gizmoMovedDoc
@@ -4453,13 +4496,13 @@ applyDragDelta drag amount point delta model =
                                 (\targetP ->
                                     let
                                         pConn =
-                                            Connectivity.extractPartConnectivity targetP.part resolveLines
+                                            dragConn model targetP.part
                                     in
                                     List.map (Connectivity.transformPoint targetP.matrix targetP.id) pConn.connections
                                 )
 
                     leadConn =
-                        Connectivity.extractPartConnectivity leadPlacement.part resolveLines
+                        dragConn model leadPlacement.part
 
                     isValidSnap snap =
                         if model.collisionMode == Connectivity.CollisionOff then
