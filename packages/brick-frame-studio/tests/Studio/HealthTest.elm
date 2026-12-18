@@ -184,7 +184,7 @@ boxAgreementTests =
                     |> List.map (\file -> ( studioBox file, overlapsAt file 35, overlapsAt file 45 ))
                     |> Expect.equal
                         (List.repeat 2 ( { min = Vec3.vec3 -30 0 -10, max = Vec3.vec3 30 16 10 }, True, False ))
-        , test "a tile turned onto its side is not stud-ruled; upright tiles, 3680 and 3937 are" <|
+        , test "a tile turned onto its side is not stud-ruled; upright tiles, 3680, 3937 and 3700 are" <|
             \_ ->
                 let
                     ruled file matrix =
@@ -197,7 +197,7 @@ boxAgreementTests =
                 , ruled "54200.dat" Mat4.identity
                 , ruled "3700.dat" Mat4.identity
                 ]
-                    |> Expect.equal [ False, True, True, True, True, False ]
+                    |> Expect.equal [ False, True, True, True, True, True ]
         , test "a rotated 3069b off the lattice is not Misaligned" <|
             \_ ->
                 Health.check noParts (lines [ "1 14 3 -10 7 1 0 0 0 0 -1 0 1 0 3069b.dat" ]) Set.empty
@@ -554,14 +554,28 @@ technicTests =
                             ]
                 in
                 Expect.equal True (List.any isOverlap (Health.check noParts doc Set.empty))
-        , test "a Technic brick 3700 placed off-grid is exempt from the stud rule" <|
+        , test "a lone Technic brick 3700 placed off-grid is misaligned, as the studio restuds it" <|
             \_ ->
                 lines [ brick "3700.dat" 5 -24 0 ]
-                    |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
-        , test "a Technic brick 3700 turned a quarter about Y and placed off-grid is still exempt" <|
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a lone Technic brick 3700 turned a quarter about Y and placed off-grid is misaligned" <|
             \_ ->
                 lines [ "1 14 5 -24 5 0 0 -1 0 1 0 1 0 0 3700.dat" ]
+                    |> (\doc -> Expect.equal [ Misaligned { placement = 0 } ] (Health.check noParts doc Set.empty))
+        , test "a Technic brick 3700 off-grid on a pin through its hole is exempt" <|
+            \_ ->
+                lines [ brick "3700.dat" 5 -24 0, brick "2780.dat" 5 -14 0 ]
                     |> (\doc -> Expect.equal [] (Health.check noParts doc Set.empty))
+        , test "Health.isTechnicJoined: a pin in a 3700 hole, not a 3001 beside it" <|
+            \_ ->
+                let
+                    conn file =
+                        Connectivity.extractPartConnectivity file (\_ -> Nothing)
+                in
+                [ Health.isTechnicJoined ( conn "3700.dat", Mat4.identity ) ( conn "2780.dat", Mat4.makeTranslate3 0 10 0 )
+                , Health.isTechnicJoined ( conn "3700.dat", Mat4.identity ) ( conn "3001.dat", Mat4.makeTranslate3 0 -24 0 )
+                ]
+                    |> Expect.equal [ True, False ]
         , test "a 2 x 2 round brick 3941 (vertical axle hole) off-grid on a plate is misaligned" <|
             \_ ->
                 lines [ brick "3020.dat" 0 -8 0, brick "3941.dat" 5 -32 0 ]

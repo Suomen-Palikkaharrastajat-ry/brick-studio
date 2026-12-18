@@ -2640,10 +2640,9 @@ hasAntiStuds conn =
 
 
 {-| Whether the part has a Technic point whose axis is not the stud axis
-(|normal · Y| < 0.9), such as a Technic brick's horizontal pin holes: those
-parts are legitimately pinned off the stud grid, so the stud rule does not
-judge them. A vertical axle hole (2 x 2 round brick 3941, cone 4589) runs along
-the stud axis and keeps the part under the stud rule.
+(|normal · Y| < 0.9), such as a Technic brick's horizontal pin holes (a
+vertical axle hole, as in 3941 or 4589, runs along the stud axis). No longer
+part of `isStudRuled`: such parts are exempt only while Technic-joined.
 -}
 hasOffAxisTechnicPoints : PartConnectivity -> Bool
 hasOffAxisTechnicPoints conn =
@@ -2672,16 +2671,17 @@ isTechnicType connType =
 
 
 {-| Whether the stud lattice rules a part placed at `matrix`: it has studs or
-anti-studs, no Technic point off the stud axis (`hasOffAxisTechnicPoints`),
-and it stands upright (`isUpright`). The one predicate behind the studio's
-restud after a turn (`Studio.Core`), the workspace's lattice re-snap and
-Health's Misaligned check, so tiles, turntable bases (3680) and hinge bricks
-(3937) are restudded and a tipped tile is not judged.
+anti-studs and it stands upright (`isUpright`). The one predicate behind the
+studio's restud after a turn (`Studio.Core`), the workspace's lattice re-snap
+and Health's Misaligned check, so tiles, turntable bases (3680), hinge bricks
+(3937) and Technic bricks (3700) are restudded and a tipped tile is not judged.
+Each caller also exempts a part that is Technic-joined to a part outside the
+moved group (`Studio.Health.isTechnicJoined`): a pin or axle holds it off the
+grid on purpose.
 -}
 isStudRuled : PartConnectivity -> Mat4 -> Bool
 isStudRuled conn matrix =
     (isStudded conn || hasAntiStuds conn)
-        && not (hasOffAxisTechnicPoints conn)
         && isUpright conn matrix
 
 

@@ -5,6 +5,7 @@ module Studio.Health exposing
     , check
     , describe
     , describeIn
+    , isTechnicJoined
     , plan
     )
 
@@ -17,9 +18,10 @@ and supports, but are never moved.
 `check` reports:
 
   - `Misaligned` — a stud-ruled part (`Connectivity.isStudRuled`: stud or
-    anti-stud points, no Technic points off the stud axis, upright; the rule the
-    studio restuds by) that connects to nothing (by studs or Technic points) and
-    is not where studs put it. Either it rests on
+    anti-stud points, upright; the rule the studio restuds by) that connects to
+    nothing (by studs, or by Technic points: `isTechnicJoined`, the studio's
+    restud exemption too) and is not where studs put it. A lone Technic brick
+    (3700) half a stud off is misaligned; one pinned or on an axle is not. Either it rests on
     the ground with its origin off the stud lattice (`Connectivity.studOffset`),
     or it sits on studs below (a stud of another part at its anti-stud height,
     under its footprint). A part connects when one of its anti-studs lies within
@@ -988,24 +990,39 @@ since a beam's holes need not run along the axle.
 -}
 technicJoined : Item -> Item -> Bool
 technicJoined a b =
+    isTechnicJoined ( a.conn, a.matrix ) ( b.conn, b.matrix )
+
+
+{-| `technicJoined` for two parts given by connectivity and world matrix: the
+exemption from the stud rule that `Studio.Core`'s restud and the workspace's
+lattice re-snap share with Health's Misaligned check.
+-}
+isTechnicJoined : ( PartConnectivity, Mat4 ) -> ( PartConnectivity, Mat4 ) -> Bool
+isTechnicJoined ( connA, matrixA ) ( connB, matrixB ) =
     let
-        pointsB =
-            technicPoints b
+        pointsA =
+            technicPoints connA matrixA
     in
-    List.any
-        (\p -> List.any (\q -> joins p q || joins q p) pointsB)
-        (technicPoints a)
+    not (List.isEmpty pointsA)
+        && (let
+                pointsB =
+                    technicPoints connB matrixB
+            in
+            List.any
+                (\p -> List.any (\q -> joins p q || joins q p) pointsB)
+                pointsA
+           )
 
 
-technicPoints : Item -> List WorldPoint
-technicPoints item =
-    item.conn.connections
+technicPoints : PartConnectivity -> Mat4 -> List WorldPoint
+technicPoints conn matrix =
+    conn.connections
         |> List.filter (\point -> isTechnicType point.connType)
         |> List.map
             (\point ->
                 let
                     world =
-                        Connectivity.transformPoint item.matrix item.id point
+                        Connectivity.transformPoint matrix 0 point
                 in
                 { position = world.worldPosition
                 , normal = world.worldNormal
