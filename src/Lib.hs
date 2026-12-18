@@ -1,5 +1,6 @@
 module Lib (Finish (..), LDrawColor (..), parseLdConfig, generateColorDataModule, generateElmModule) where
 
+import Control.Monad (when)
 import Data.Bifunctor (second)
 import Data.Maybe (mapMaybe)
 import Data.Set (Set)
@@ -197,6 +198,9 @@ knownExampleModels =
 generateElmModule :: IO Text
 generateElmModule = do
     embeddedParts <- collectEmbeddedParts
+    -- Without an LDraw library the embedded parts would silently come out empty.
+    when (null embeddedParts) $
+        fail ("generator: no embedded parts under any of " <> show ldrawRoots <> "; check out brick-catalog beside this repo and sync it")
     ldrawColors <- parseLdConfig ldConfigPath
     let lodParts = map (second simplifyPartText) embeddedParts
     pure $
@@ -434,24 +438,25 @@ collectEmbeddedParts =
                     let deps = extractSubfileRefs content
                      in go nextVisited (deps ++ rest) ((name, content) : acc)
 
+{- | The LDraw library roots searched for embedded parts, in order: a local
+@ldraw/@ copy, the legacy viewer copy, then the sibling brick-catalog
+checkout's @raw/@ (all a fresh workspace has).
+-}
+ldrawRoots :: [FilePath]
+ldrawRoots =
+    [ "ldraw"
+    , "viewer-app/public/ldraw"
+    , "../brick-catalog/raw"
+    ]
+
 readPartFile :: Text -> IO (Maybe Text)
 readPartFile partName = do
     let namePath = Text.unpack partName
-    let candidates
-            | "s/" `Text.isPrefixOf` partName =
-                [ "ldraw/parts" </> namePath
-                , "viewer-app/public/ldraw/parts" </> namePath
-                ]
-            | "48/" `Text.isPrefixOf` partName =
-                [ "ldraw/p" </> namePath
-                , "viewer-app/public/ldraw/p" </> namePath
-                ]
-            | otherwise =
-                [ "ldraw/parts" </> namePath
-                , "ldraw/p" </> namePath
-                , "viewer-app/public/ldraw/parts" </> namePath
-                , "viewer-app/public/ldraw/p" </> namePath
-                ]
+    let subdirs
+            | "s/" `Text.isPrefixOf` partName = ["parts"]
+            | "48/" `Text.isPrefixOf` partName = ["p"]
+            | otherwise = ["parts", "p"]
+    let candidates = [root </> subdir </> namePath | root <- ldrawRoots, subdir <- subdirs]
     existing <- firstExistingFile candidates
     case existing of
         Just path ->

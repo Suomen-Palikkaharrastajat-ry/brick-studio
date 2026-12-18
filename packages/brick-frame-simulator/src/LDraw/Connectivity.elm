@@ -3075,8 +3075,8 @@ partKey name =
 {-| The current part a name stands for, as a key (lower-case, without ".dat"):
 an old or moved name (LDraw.MovedParts, generated from brick-catalog) becomes its
 final target, any other name its own key ("4265c.dat" -> "32123a",
-"3001.dat" -> "3001"). A moved name may still have its own table entry
-(`knownCatalogPart` prefers it), as 3040 does.
+"3001.dat" -> "3001"). The alias is followed even if a moved name had its own
+table entry (`knownCatalogPart` would prefer it); none has one today.
 -}
 canonicalPart : String -> String
 canonicalPart name =

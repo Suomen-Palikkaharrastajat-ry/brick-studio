@@ -49,8 +49,8 @@ SHARED_PACKAGE_DIRS := packages/brick-frame-data/src/EmbeddedParts.elm packages/
 ELM_PACKAGE_SOURCES := $(shell find vendor/master-builder/packages -name '*.elm' -o -name '*.css' 2>/dev/null)
 
 brick-data-generator: $(HS_SOURCES)
-	cabal build generator
-	cp $$(cabal list-bin generator) $@
+	cabal build --disable-tests generator
+	cp $$(cabal list-bin --disable-tests generator) $@
 
 GENERATED_ELM := packages/brick-frame-data/src/Data.elm packages/brick-frame-simulator/src/LDraw/ColorData.elm
 
