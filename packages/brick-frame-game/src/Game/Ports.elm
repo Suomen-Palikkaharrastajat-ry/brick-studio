@@ -22,6 +22,7 @@ port module Game.Ports exposing
     , qrCodeScanned
     , qrScannerError
     , qualityLoaded
+    , qualityModeLoaded
     , qualityStepDown
     , qualityTierChanged
     , requestFileUpload
@@ -32,6 +33,7 @@ port module Game.Ports exposing
     , sendMultiplayerTelemetry
     , setAudioMuted
     , setMultiplayerVehicle
+    , setQualityMode
     , setUrlHash
     , startMultiplayerCountdown
     , storeLanguage
@@ -289,13 +291,26 @@ at boot by `quality-monitor.js`.
 port qualityLoaded : (String -> msg) -> Sub msg
 
 
+{-| Saved user quality mode (`"auto"`, `"high"`, `"balanced"`, `"low"`) loaded
+at boot by `quality-monitor.js`.
+-}
+port qualityModeLoaded : (String -> msg) -> Sub msg
+
+
 {-| Proactive quality step-down trigger (`"memory"` or `"meshes"`) sent by
 `quality-monitor.js` when runtime pressure is detected.
 -}
 port qualityStepDown : (String -> msg) -> Sub msg
 
 
-{-| Persist the active quality tier (`"high"`, `"balanced"`, `"low"`) in JS
-(`quality-monitor.js`) and update low-memory hooks.
+{-| Report the active quality tier (`"high"`, `"balanced"`, `"low"`) to JS
+(`quality-monitor.js`) to update low-memory runtime hooks for this session.
+Automatic step-downs are not persisted to `localStorage`.
 -}
 port qualityTierChanged : String -> Cmd msg
+
+
+{-| Persist an explicit player graphics quality choice (`"auto"`, `"high"`,
+`"balanced"`, `"low"`) to `localStorage` via `quality-monitor.js`.
+-}
+port setQualityMode : String -> Cmd msg

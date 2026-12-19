@@ -1,12 +1,42 @@
 const VALID_TIERS = new Set(['high', 'balanced', 'low'])
+const VALID_MODES = new Set(['auto', 'high', 'balanced', 'low'])
+
+/**
+ * Read the persisted user graphics quality mode (`'auto'`, `'high'`,
+ * `'balanced'`, or `'low'`). Falls back to `'auto'`.
+ */
+export function readQualityMode({ storageKey, storage = safeStorage() } = {}) {
+  if (!storageKey) return 'auto'
+  try {
+    const saved = storage?.getItem?.(storageKey)
+    if (VALID_MODES.has(saved)) return saved
+  } catch {
+    // Storage blocked: fall back to auto.
+  }
+  return 'auto'
+}
+
+/**
+ * Remove a legacy persisted quality tier key so players previously stuck at
+ * `'low'` from an automatic step-down start fresh in `'auto'`.
+ */
+export function clearLegacyQualityTier({ storageKey, storage = safeStorage() } = {}) {
+  if (!storageKey) return
+  try {
+    storage?.removeItem?.(storageKey)
+  } catch {
+    // Storage blocked: nothing to clear.
+  }
+}
 
 /**
  * Detect the initial graphics quality tier from safe mode, saved user
- * preference, or hardware heuristics (deviceMemory, hardwareConcurrency,
- * coarse pointer).
+ * preference (`modeStorageKey` or legacy `storageKey`), or hardware heuristics
+ * (deviceMemory, hardwareConcurrency, coarse pointer).
  */
 export function detectInitialQuality({
   storageKey,
+  modeStorageKey,
   safeMode = false,
   storage = safeStorage(),
   nav = typeof navigator !== 'undefined' ? navigator : undefined,
@@ -14,7 +44,10 @@ export function detectInitialQuality({
 } = {}) {
   if (safeMode) return 'low'
 
-  if (storageKey) {
+  if (modeStorageKey) {
+    const savedMode = readQualityMode({ storageKey: modeStorageKey, storage })
+    if (VALID_TIERS.has(savedMode)) return savedMode
+  } else if (storageKey) {
     try {
       const saved = storage?.getItem?.(storageKey)
       if (VALID_TIERS.has(saved)) return saved
@@ -69,7 +102,7 @@ export function samplePressure({
       totalMeshes += stats.meshes
     }
   }
-  if (isCoarse && totalMeshes > 120) {
+  if (isCoarse && totalMeshes > 240) {
     return 'meshes'
   }
 
@@ -77,15 +110,22 @@ export function samplePressure({
 }
 
 /**
- * Wire `qualityLoaded`, `qualityTierChanged`, and `qualityStepDown` ports
- * and poll memory/mesh pressure every `intervalMs` while visible.
+ * Wire `qualityLoaded`, `qualityModeLoaded`, `qualityTierChanged`,
+ * `setQualityMode`, and `qualityStepDown` ports and poll memory/mesh pressure
+ * every `intervalMs` while visible.
+ *
+ * Only explicit `setQualityMode` changes persist to `localStorage`; automatic
+ * runtime step-downs reported through `qualityTierChanged` only update the
+ * session's `onLowMemory` hook.
  */
 export function initQualityMonitor(
   ports,
   {
     storageKey,
+    modeStorageKey,
     safeMode = false,
     initialTier = 'high',
+    initialMode = 'auto',
     onLowMemory = () => {},
     storage = safeStorage(),
     doc = typeof document !== 'undefined' ? document : undefined,
@@ -95,7 +135,11 @@ export function initQualityMonitor(
     intervalMs = 5000,
   } = {},
 ) {
-  setTimeout(() => ports?.qualityLoaded?.send(initialTier), 0)
+  const modeKey = modeStorageKey || storageKey
+  setTimeout(() => {
+    ports?.qualityLoaded?.send(initialTier)
+    ports?.qualityModeLoaded?.send(VALID_MODES.has(initialMode) ? initialMode : 'auto')
+  }, 0)
 
   let lastReasonSent = null
   let lastSentAt = 0
@@ -104,15 +148,26 @@ export function initQualityMonitor(
     try {
       const tier = VALID_TIERS.has(rawTier) ? rawTier : 'balanced'
       onLowMemory(tier === 'low')
-      if (storageKey && !(safeMode && tier === 'low')) {
+    } catch (err) {
+      console.warn('[brick-frame-game] qualityTierChanged handler failed', err)
+    }
+  })
+
+  ports?.setQualityMode?.subscribe((rawMode) => {
+    try {
+      const mode = VALID_MODES.has(rawMode) ? rawMode : 'auto'
+      if (VALID_TIERS.has(mode)) {
+        onLowMemory(mode === 'low')
+      }
+      if (modeKey && !(safeMode && mode === 'low')) {
         try {
-          storage?.setItem?.(storageKey, tier)
+          storage?.setItem?.(modeKey, mode)
         } catch {
           // Storage blocked: keep for this session only.
         }
       }
     } catch (err) {
-      console.warn('[brick-frame-game] qualityTierChanged handler failed', err)
+      console.warn('[brick-frame-game] setQualityMode handler failed', err)
     }
   })
 
