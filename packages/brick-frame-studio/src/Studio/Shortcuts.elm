@@ -431,36 +431,46 @@ turnRotation view turn =
     ( axis, sign * degrees (toFloat stepDegrees) )
 
 
-{-| The studio's rows for the `?` dialog, after the viewport's.
+{-| The studio app's rows for the `?` dialog, after its camera rows.
+
+They describe the studio app's handling of these keys (`Studio.Workspace`), so
+Shift on a keyboard move is the 1 LDU fine step there, not the half-stud that
+`Nudge`'s `fine` flag means to `Studio.Core`.
+
 -}
 helpRows : List ( String, List ( String, String ) )
 helpRows =
     [ ( "Edit"
       , [ ( "Click", "Select (Shift or Ctrl: add or remove)" )
         , ( "T or M", "Move tool (V select, R rotate)" )
-        , ( "Drag a handle", "Move along that axis" )
+        , ( "Drag a handle (T)", "Move along that axis" )
+        , ( "Drag a ring (R)", "Turn about that axis (Alt: free angle)" )
         , ( "Drag a part (V or T)", "Pick it up and move it with the cursor; it snaps to studs" )
-        , ( "Shift + drag a part", "Prefer the closest snap candidate" )
+        , ( "Shift while dragging", "Fine 1 LDU steps where it does not snap" )
+        , ( "Alt while dragging", "No snapping" )
         , ( "Wheel while dragging", "Raise / lower the part: 8 LDU a notch (Shift: one brick, 24 LDU; Alt: 1 LDU)" )
+        , ( "X Y Z while dragging", "Lock the drag to that axis (again: unlock)" )
+        , ( "Arrows / [ ] / R while dragging", "Turn the dragged part a step" )
         , ( "Right click mid-drag", "Cancel the drag" )
         , ( "Click a part", "The view slides to centre it and orbits around it; Fit view (F) recentres" )
-        , ( "W A S D", "Move away / left / toward / right (Shift: half-stud, 10 LDU)" )
-        , ( "Q / PgDn  ·  E / PgUp", "Lower / raise the selection (Shift: 1 plate, 8 LDU)" )
+        , ( "W A S D", "Move away / left / toward / right (Shift: 1 LDU)" )
+        , ( "Q / PgDn  ·  E / PgUp", "Lower / raise the selection (Shift: 1 LDU)" )
         , ( "← →", "Turn about the vertical axis (Shift: 45°)" )
         , ( "↑ ↓", "Tip forward / back (Shift: 45°)" )
         , ( "X Y Z", "Turn the selection (Shift: the other way)" )
-        , ( "Delete", "Remove the selection" )
+        , ( "Delete / Backspace", "Remove the selection" )
         , ( "Ctrl C", "Copy" )
         , ( "Ctrl V", "Paste" )
         , ( "Ctrl D", "Duplicate" )
         , ( "Ctrl A", "Select all" )
-        , ( "Esc", "Cancel a drag, or clear selection" )
+        , ( "Esc", "Cancel a drag, or clear the selection" )
         ]
       )
     , ( "Submodels"
       , [ ( "Ctrl G", "Group selection into submodel" )
         , ( "Ctrl Shift G", "Explode submodel" )
         , ( "Enter / Double-click", "Enter submodel" )
+        , ( "Esc", "Leave the submodel, when nothing is selected" )
         ]
       )
     , ( "History"
@@ -469,7 +479,7 @@ helpRows =
         ]
       )
     , ( "Grid"
-      , [ ( "[ ]", "Finer / coarser move step: 1, 4, 8, 20 LDU" )
+      , [ ( "[ ]", "Finer / coarser move step: 1, 4, 8, 20 LDU (wraps round)" )
         , ( ", .", "Turn step: 90° or 15°" )
         ]
       )
@@ -480,6 +490,7 @@ helpRows =
         , ( "B", "Parts list" )
         , ( "I", "Building instructions" )
         , ( "P", "Simulate gears" )
+        , ( "?", "This list (Esc closes it)" )
         ]
       )
     ]

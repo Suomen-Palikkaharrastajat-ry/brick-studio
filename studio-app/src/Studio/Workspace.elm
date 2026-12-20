@@ -5030,14 +5030,13 @@ the arrows orbit), so the workspace lists its controls itself, then the editing 
 helpRows : List ( String, List ( String, String ) )
 helpRows =
     [ ( "Camera"
-      , [ ( "Drag empty space, Middle drag, Space + drag", "Pan" )
-        , ( "Right drag", "Orbit" )
-        , ( "Shift + drag empty space", "Pan" )
+      , [ ( "Drag empty space, Middle drag, Space / Shift + drag", "Pan" )
+        , ( "Right drag, Ctrl + drag", "Orbit" )
         , ( "Wheel, + -", "Zoom" )
         , ( "W A S D Q E", "Walk or pan the camera, when nothing is selected" )
         , ( "Arrows", "Orbit, when nothing is selected" )
-        , ( "F", "Fit whole model, and orbit around it again" )
-        , ( "G", "Street level on / off" )
+        , ( "F / Home", "Fit whole model, and orbit around it again" )
+        , ( "G", "Street level on / off (Esc to leave)" )
         , ( "1 2 3 4 5 6", "Front, back, left, right, top, bottom" )
         , ( "`", "3/4 view" )
         ]
@@ -5196,6 +5195,32 @@ view model =
                )
             ++ (if model.bomOpen then
                     [ viewBOMModal model ]
+
+                else
+                    []
+               )
+            ++ (if model.helpOpen then
+                    [ div
+                        [ Attr.style "position" "absolute"
+                        , Attr.style "inset" "0"
+                        , Attr.style "z-index" "40"
+                        , Attr.style "background" "color-mix(in srgb, var(--color-brand) 18%, transparent)"
+                        , Attr.style "pointer-events" "auto"
+                        , Html.Events.onClick ToggleHelp
+                        ]
+                        []
+                    , div
+                        [ Attr.style "position" "absolute"
+                        , Attr.style "inset" "0"
+                        , Attr.style "z-index" "41"
+                        , Attr.style "pointer-events" "none"
+                        ]
+                        [ ShortcutHelp.viewWithLanguage model.language
+                            { rows = helpRows
+                            , onClose = ToggleHelp
+                            }
+                        ]
+                    ]
 
                 else
                     []
@@ -5869,24 +5894,6 @@ overlay model =
          ]
             ++ (if model.panel == Nothing && not (narrowPortrait model) then
                     [ viewCamera model ]
-
-                else
-                    []
-               )
-            ++ (if model.helpOpen then
-                    [ div
-                        [ Attr.style "position" "absolute"
-                        , Attr.style "inset" "0"
-                        , Attr.style "background" "color-mix(in srgb, var(--color-brand) 18%, transparent)"
-                        , Attr.style "pointer-events" "auto"
-                        , Html.Events.onClick ToggleHelp
-                        ]
-                        []
-                    , ShortcutHelp.viewWithLanguage model.language
-                        { rows = helpRows
-                        , onClose = ToggleHelp
-                        }
-                    ]
 
                 else
                     []

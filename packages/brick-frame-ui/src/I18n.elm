@@ -2680,7 +2680,8 @@ touchHelpRows lang config =
     case lang of
         Fi ->
             [ ( "Rakentaminen"
-              , [ ( "Valikko, vasen yläkulma", "Jaa linkki, kumoa, tee uudelleen, poista, tyhjennä ja kielen valinta" )
+              , [ ( "Valikko, vasen yläkulma", "Lataa .io, kumoa, tee uudelleen, poista, tyhjennä ja kielen valinta" )
+                , ( "Jaa (yläpalkki)", "Jaa linkki, live-rakentaminen, rinnakkaisleikki tai kisa" )
                 , ( "Napauta osaa", "Valitse osa" )
                 , ( "Vedä osaa", "Siirrä kamerakulman mukaan (kohdistuu askeleeseen)" )
                 , ( "Kaksoisnapauta osaa", "Avaa säätökehä: nuolinäppäimet siirtämiseen, käännä, kallista, nosta, laske, leikkaa, kopioi, liitä, ryhmittele ja poista" )
@@ -2699,7 +2700,7 @@ touchHelpRows lang config =
             ]
                 ++ (if config.free then
                         [ ( "Telakka"
-                          , [ ( "Välilehdet ja värit", "Palikat, levyt, viistot ja laatat, Technic; väririvi asettaa seuraavan tai valitun osan värin" )
+                          , [ ( "Välilehdet ja värit", "Palikat, levyt, viistot, laatat, SNOT, mikroskaala, Technic, ajoneuvot; väririvi asettaa seuraavan tai valitun osan värin" )
                             , ( "Hakukenttä", "Etsi mikä tahansa osa koko kirjastosta nimellä tai numerolla, napauta lisätäksesi" )
                             , ( "Pyyhkäise", "Selaa osakortteja ja välilehtiä vaakasuunnassa" )
                             ]
@@ -2752,7 +2753,8 @@ touchHelpRows lang config =
 
         En ->
             [ ( "Build"
-              , [ ( "Menu, top left", "Share link, undo, redo, delete, clear, and language switch" )
+              , [ ( "Menu, top left", "Download .io, undo, redo, delete, clear, and language switch" )
+                , ( "Share (top bar)", "Share link, live crafting, side-by-side play, or competition" )
                 , ( "Tap a part", "Select the part" )
                 , ( "Drag a part", "Move it as seen from the camera (snaps to the move step)" )
                 , ( "Double-tap a part", "Open its controls: move pad arrows, turn, tip, raise, lower, cut, copy, paste, group, and delete" )
@@ -2771,7 +2773,7 @@ touchHelpRows lang config =
             ]
                 ++ (if config.free then
                         [ ( "Dock"
-                          , [ ( "Tabs and colour row", "Bricks, plates, slopes and tiles, Technic; the colour row sets the colour of the next or selected part" )
+                          , [ ( "Tabs and colour row", "Bricks, plates, slopes, tiles, SNOT, microscale, Technic, vehicles; the colour row sets the colour of the next or selected part" )
                             , ( "Search box", "Find any part in the whole library by name or number, then tap it to add it" )
                             , ( "Swipe", "Scroll through part cards and tabs horizontally" )
                             ]
@@ -2828,21 +2830,24 @@ shortcutsHelpRows lang config =
     case lang of
         Fi ->
             [ ( "Rakentaminen"
-              , [ ( "Valikko, vasen yläkulma", "Jaa linkki, kumoa, tee uudelleen, poista, tyhjennä ja tämä luettelo" )
+              , [ ( "Valikko, vasen yläkulma", "Lataa .io, kumoa, tee uudelleen, poista, tyhjennä ja kielen valinta" )
+                , ( "Jaa (yläpalkki)", "Jaa linkki, live-rakentaminen, rinnakkaisleikki tai kisa" )
                 , ( "Vedä osaa", "Siirrä kamerakulman mukaan (kohdistuu askeleeseen)" )
-                , ( "Kaksoisnapsauta tai -napauta", "Avaa säätökehä: käännä, kallista, nosta, laske, poista, lukitse ja siirtonäppäimet" )
+                , ( "Kaksoisnapsauta tai -napauta", "Avaa säätökehä: käännä, kallista, nosta, laske, leikkaa, kopioi, liitä, ryhmittele, poista, lukitse ja siirtonäppäimet" )
                 , ( "Kehä: Nuppi, ½ nuppi, Pikkuliike", "Siirtoaskel: Nuppi 20 LDU sivuttain ja 24 ylös/alas; ½ nuppi 10 ja 8; Pikkuliike 1 LDU" )
-                , ( "Shift (pohjassa)", "Tilapäinen pikkuliike: 1 LDU näppäimille ja siirroille" )
-                , ( "W A S D  Q E, osa valittuna", "Siirrä: W loitommas kamerasta, S lähemmäs, A ja D vasemmalle/oikealle, Q alas, E ylös" )
-                , ( "W A S D  Q E, ei valintaa", "Siirrä kameraa (kuten Kamera-osiossa)" )
+                , ( "Shift (pohjassa)", "Vedettäessä 1 LDU ilman tarttumista; W A S D / Q E: ½ nuppi (10 / 8 LDU); nuolilla 45°" )
+                , ( "W A S D  Q / PgDn  E / PgUp", "Osa valittuna: siirrä (W loitommas, S lähemmäs, A/D sivuttain, Q/PgDn alas, E/PgUp ylös); ei valintaa: liikuta kameraa" )
                 , ( "Tab  /  Shift + Tab", "Valitse seuraava tai edellinen palikka: alhaalta ylös, takaa eteen, vasemmalta oikealle" )
                 , ( "← → ↑ ↓", "Käännä valittua osaa (Shift: 45°)" )
-                , ( "Delete", "Poista valittu osa" )
+                , ( "X Y Z", "Käännä valittua osaa (Shift: toiseen suuntaan)" )
+                , ( "Delete / Backspace", "Poista valittu osa" )
                 , ( "Ctrl + Z", "Kumoa" )
                 , ( "Ctrl + Shift + Z  Ctrl + Y", "Tee uudelleen" )
+                , ( "Ctrl + X", "Leikkaa" )
                 , ( "Ctrl + C", "Kopioi" )
                 , ( "Ctrl + V", "Liitä" )
                 , ( "Ctrl + D", "Kahdenna" )
+                , ( "Ctrl + G / Ctrl + Shift + G", "Ryhmittele / pura ryhmä" )
                 , ( "Ctrl + A", "Valitse kaikki" )
                 , ( "Ctrl + napsautus  Shift + napsautus", "Lisää valintaan tai poista valinnasta" )
                 , ( "Siisti malli (yläpalkki)", "Näkyy kun osat ovat irti nupeista tai päällekkäin. Siisti esikatselee siirrot haamuina; Ota käyttöön tekee siirrot yhtenä askeleena, Peruuta tai Esc ei muuta mitään" )
@@ -2858,7 +2863,7 @@ shortcutsHelpRows lang config =
             ]
                 ++ (if config.free then
                         [ ( "Telakka"
-                          , [ ( "Välilehdet ja värit", "Palikat, levyt, viistot ja laatat, Technic; väririvi asettaa seuraavan osan värin" )
+                          , [ ( "Välilehdet ja värit", "Palikat, levyt, viistot, laatat, SNOT, mikroskaala, Technic, ajoneuvot; väririvi asettaa seuraavan tai valitun osan värin" )
                             , ( "Hakukenttä", "Etsi mikä tahansa osa koko kirjastosta nimellä tai numerolla, napauta lisätäksesi" )
                             ]
                           )
@@ -2879,9 +2884,10 @@ shortcutsHelpRows lang config =
                      , [ ( "Vedä palloa, oikea alakulma", "Kierrä kameraa (myös kosketuksella)" )
                        , ( "Napauta palloa", "Siirry suoraan mallin kyseiselle puolelle" )
                        , ( "Zoomaussäädin", "Lähennä ja loitonna" )
-                       , ( "Palauta näkymä, tai F", "Sovita koko malli näkymään" )
+                       , ( "Palauta näkymä, tai F / Home", "Sovita koko malli näkymään" )
                        , ( "Vedä tyhjää tilaa", "Panoroi" )
                        , ( "Oikea painike + veto", "Kierrä" )
+                       , ( "Ctrl + veto", "Kierrä" )
                        , ( "Keskipainike + veto", "Panoroi" )
                        , ( "Yksi sormi tyhjällä tilalla", "Panoroi" )
                        , ( "Kaksi sormea tyhjällä tilalla", "Kierrä; nipistä tai levitä zoomataksesi" )
@@ -2905,7 +2911,7 @@ shortcutsHelpRows lang config =
                         []
                    )
                 ++ [ ( "Ohje"
-                     , [ ( "?", "Näytä tämä pikanäppäinluettelo" )
+                     , [ ( "? / /", "Näytä tämä pikanäppäinluettelo" )
                        , ( "Esc", "Sulje pikanäppäimet" )
                        ]
                      )
@@ -2913,21 +2919,24 @@ shortcutsHelpRows lang config =
 
         En ->
             [ ( "Build"
-              , [ ( "Menu, top left", "Share link, undo, redo, delete, clear, and this list" )
+              , [ ( "Menu, top left", "Download .io, undo, redo, delete, clear, and language switch" )
+                , ( "Share (top bar)", "Share link, live crafting, side-by-side play, or competition" )
                 , ( "Drag a part", "Move it as seen from the camera (snaps to the move step)" )
-                , ( "Double-click a part, or double-tap", "Open its ring: turn, tip, raise, lower, delete, glue, and the move pad" )
+                , ( "Double-click a part, or double-tap", "Open its ring: turn, tip, raise, lower, cut, copy, paste, group, delete, glue, and the move pad" )
                 , ( "Ring: Stud, ½ stud, Bit", "The move step: Stud 20 LDU sideways and 24 up or down; ½ stud 10 and 8; Bit 1 LDU" )
-                , ( "Shift (held)", "A temporary Bit: 1 LDU for keys and drags" )
-                , ( "W A S D  Q E, with a part selected", "Move it: W away from the camera, S toward it, A and D left and right, Q down, E up" )
-                , ( "W A S D  Q E, nothing selected", "Move the camera, as in the Camera section" )
+                , ( "Shift (held)", "1 LDU free movement while dragging (no snap); half-stud with W A S D / Q E (10 / 8 LDU); 45° with arrows" )
+                , ( "W A S D  Q / PgDn  E / PgUp", "With a part selected: move it (W away, S toward, A/D sideways, Q/PgDn down, E/PgUp up); otherwise move the camera" )
                 , ( "Tab  /  Shift + Tab", "Select the next or previous brick: bottom to top, then back to front, then left to right" )
                 , ( "← → ↑ ↓", "Turn the selected part (Shift: 45°)" )
-                , ( "Delete", "Remove the selected part" )
+                , ( "X Y Z", "Turn the selected part (Shift: the other way)" )
+                , ( "Delete / Backspace", "Remove the selected part" )
                 , ( "Ctrl + Z", "Undo" )
                 , ( "Ctrl + Shift + Z  Ctrl + Y", "Redo" )
+                , ( "Ctrl + X", "Cut" )
                 , ( "Ctrl + C", "Copy" )
                 , ( "Ctrl + V", "Paste" )
                 , ( "Ctrl + D", "Duplicate" )
+                , ( "Ctrl + G / Ctrl + Shift + G", "Group / ungroup selection" )
                 , ( "Ctrl + A", "Select all" )
                 , ( "Ctrl + click  Shift + click", "Add to or remove from the selection" )
                 , ( "Tidy up (pill, top left)", "Shown when parts sit off the studs or overlap. Tidy up previews the moves as ghosts; Apply makes them one undo step, Cancel or Esc changes nothing" )
@@ -2943,7 +2952,7 @@ shortcutsHelpRows lang config =
             ]
                 ++ (if config.free then
                         [ ( "Dock"
-                          , [ ( "Tabs and colour row", "Bricks, plates, slopes and tiles, Technic; the colour row sets the colour of the next part" )
+                          , [ ( "Tabs and colour row", "Bricks, plates, slopes, tiles, SNOT, microscale, Technic, vehicles; the colour row sets the colour of the next or selected part" )
                             , ( "Search box", "Find any part in the whole library by name or number, then tap it to add it" )
                             ]
                           )
@@ -2964,9 +2973,10 @@ shortcutsHelpRows lang config =
                      , [ ( "Drag the globe, bottom right", "Orbit the camera (also by touch)" )
                        , ( "Tap the globe", "Fly to that side of the model" )
                        , ( "Zoom slider", "Zoom in and out" )
-                       , ( "Reset view, or F", "Fit the whole model in view" )
+                       , ( "Reset view, or F / Home", "Fit the whole model in view" )
                        , ( "Drag empty space", "Pan" )
                        , ( "Right-drag", "Orbit" )
+                       , ( "Ctrl + drag", "Orbit" )
                        , ( "Middle drag", "Pan" )
                        , ( "One finger on empty space", "Pan" )
                        , ( "Two fingers on empty space", "Orbit; spread or pinch to zoom" )
@@ -2990,7 +3000,7 @@ shortcutsHelpRows lang config =
                         []
                    )
                 ++ [ ( "Help"
-                     , [ ( "?", "Show this keyboard shortcut reference" )
+                     , [ ( "? / /", "Show this keyboard shortcut reference" )
                        , ( "Esc", "Close this reference" )
                        ]
                      )

@@ -519,8 +519,32 @@ overlay model =
          , viewCamera model
          ]
             ++ (if model.helpOpen then
-                    [ ShortcutHelp.view
-                        { rows = Shortcuts.helpRows ++ [ ( "Preview", [ ( "Esc", "Back to editing" ) ] ) ]
+                    let
+                        viewportRows =
+                            List.map
+                                (Tuple.mapSecond
+                                    (List.filter (\( keys, _ ) -> not (List.member keys [ "Space", "Esc" ])))
+                                )
+                                Shortcuts.helpRows
+                    in
+                    [ div
+                        [ Attr.style "position" "absolute"
+                        , Attr.style "inset" "0"
+                        , Attr.style "background" "color-mix(in srgb, var(--color-brand) 18%, transparent)"
+                        , Attr.style "pointer-events" "auto"
+                        , Html.Events.onClick ToggleHelp
+                        ]
+                        []
+                    , ShortcutHelp.view
+                        { rows =
+                            viewportRows
+                                ++ [ ( "Preview"
+                                     , [ ( "Click a gear", "Make it the motor" )
+                                       , ( "Space", "Start / stop the motor" )
+                                       , ( "Esc", "Back to editing" )
+                                       ]
+                                     )
+                                   ]
                         , onClose = ToggleHelp
                         }
                     ]

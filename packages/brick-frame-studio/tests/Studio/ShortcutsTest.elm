@@ -172,8 +172,38 @@ suite =
                         (List.member ( "Ctrl C", "Copy" ) editRows
                             && List.member ( "Ctrl V", "Paste" ) editRows
                         )
+            , test "lists Backspace beside Delete, as actionFor maps both" <|
+                \_ ->
+                    Expect.equal
+                        ( True, [ Just DeleteSelection, Just DeleteSelection ] )
+                        ( List.member "Delete / Backspace" (helpKeys ())
+                        , List.map (Shortcuts.actionFor selected << press) [ "Delete", "Backspace" ]
+                        )
+            , test "lists every plain-key action actionFor maps" <|
+                \_ ->
+                    let
+                        keys =
+                            String.join " " (helpKeys ())
+                    in
+                    [ "/", "B", "I", "P", "[ ]", ", .", "X Y Z", "Enter", "?" ]
+                        |> List.filter (\k -> not (String.contains k keys))
+                        |> Expect.equal []
+            , test "documents Shift on a keyboard move as the studio's 1 LDU step" <|
+                \_ ->
+                    Shortcuts.helpRows
+                        |> List.concatMap Tuple.second
+                        |> List.filter (\( k, _ ) -> k == "W A S D")
+                        |> List.map Tuple.second
+                        |> Expect.equal [ "Move away / left / toward / right (Shift: 1 LDU)" ]
             ]
         ]
+
+
+helpKeys : () -> List String
+helpKeys () =
+    Shortcuts.helpRows
+        |> List.concatMap Tuple.second
+        |> List.map Tuple.first
 
 
 selected : Shortcuts.Context

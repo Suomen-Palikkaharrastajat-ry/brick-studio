@@ -643,6 +643,23 @@ msgForAction action =
             ViewportMsg (Viewport.SetViewPreset IsometricView)
 
 
+{-| The viewport's rows, minus keys that Instructions overrides in Navigation:
+F / Home focus the current step, Space plays/pauses, Esc returns to editing,
+and Arrows step between instructions.
+-}
+viewportHelpRows : List ( String, List ( String, String ) )
+viewportHelpRows =
+    List.map
+        (Tuple.mapSecond
+            (List.filter
+                (\( keys, _ ) ->
+                    not (List.member keys [ "F / Home", "Space", "Esc", "Arrows" ])
+                )
+            )
+        )
+        Shortcuts.helpRows
+
+
 
 -- ── Subscriptions ─────────────────────────────────────────────────────────────
 
@@ -732,17 +749,25 @@ overlay model =
                     []
                )
             ++ (if model.helpOpen then
-                    [ ShortcutHelp.view
+                    [ div
+                        [ Attr.style "position" "absolute"
+                        , Attr.style "inset" "0"
+                        , Attr.style "background" "color-mix(in srgb, var(--color-brand) 18%, transparent)"
+                        , Attr.style "pointer-events" "auto"
+                        , Html.Events.onClick ToggleHelp
+                        ]
+                        []
+                    , ShortcutHelp.view
                         { rows =
                             [ ( "Navigation"
                               , [ ( "← / →", "Previous / Next step" )
                                 , ( "Space", "Play / Pause" )
-                                , ( "F", "Focus camera on current step" )
+                                , ( "F / Home", "Focus camera on current step" )
                                 , ( "Esc", "Return to editing" )
                                 ]
                               )
                             ]
-                                ++ Shortcuts.helpRows
+                                ++ viewportHelpRows
                         , onClose = ToggleHelp
                         }
                     ]
