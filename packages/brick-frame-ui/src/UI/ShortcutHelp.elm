@@ -277,28 +277,96 @@ viewKeys keys =
 viewAlternative : String -> List (Html msg)
 viewAlternative alternative =
     let
-        tagged =
+        rawTokens =
             String.split " " alternative
                 |> List.filter (\token -> token /= "")
-                |> List.map (\token -> ( token, isKeyToken token ))
+
+        tagged =
+            tagTokens rawTokens
     in
-    if List.any Tuple.second tagged then
+    if List.any (\t -> t.isKey) tagged then
         viewTokens Nothing tagged
 
     else
-        [ text (String.join " " (List.map Tuple.first tagged)) ]
+        [ text (String.join " " rawTokens) ]
+
+
+type alias Token =
+    { prefix : String
+    , core : String
+    , suffix : String
+    , isKey : Bool
+    }
+
+
+{-| Tag each whitespace-separated token with whether its core (without outer
+parentheses or trailing comma) is a key cap. A lone `"+"` is a key cap only
+when it represents the zoom key (e.g. `"+ -"` or `"Wheel, + -"`), not when it
+joins a chord like `"Shift + drag"`.
+-}
+tagTokens : List String -> List Token
+tagTokens rawTokens =
+    let
+        go prev rest =
+            case rest of
+                [] ->
+                    []
+
+                raw :: tail ->
+                    let
+                        ( prefix, core, suffix ) =
+                            stripPunctuation raw
+
+                        nextCore =
+                            List.head tail
+                                |> Maybe.map (stripPunctuation >> (\( _, c, _ ) -> c))
+
+                        isKey =
+                            if core == "+" then
+                                nextCore == Just "-" || prev == Just "+"
+
+                            else
+                                isKeyToken core
+                    in
+                    { prefix = prefix, core = core, suffix = suffix, isKey = isKey }
+                        :: go (Just core) tail
+    in
+    go Nothing rawTokens
+
+
+stripPunctuation : String -> ( String, String, String )
+stripPunctuation raw =
+    let
+        ( prefix, withoutLead ) =
+            if String.startsWith "(" raw && String.length raw > 1 then
+                ( "(", String.dropLeft 1 raw )
+
+            else
+                ( "", raw )
+
+        ( core, suffix ) =
+            if String.endsWith ")" withoutLead && String.length withoutLead > 1 then
+                ( String.dropRight 1 withoutLead, ")" )
+
+            else if String.endsWith "," withoutLead && String.length withoutLead > 1 then
+                ( String.dropRight 1 withoutLead, "," )
+
+            else
+                ( withoutLead, "" )
+    in
+    ( prefix, core, suffix )
 
 
 {-| Render tokens in order. Two adjacent key caps get a thin space between them,
 and every other neighbour gets an ordinary space.
 -}
-viewTokens : Maybe Bool -> List ( String, Bool ) -> List (Html msg)
+viewTokens : Maybe Bool -> List Token -> List (Html msg)
 viewTokens previous tokens =
     case tokens of
         [] ->
             []
 
-        ( token, isKey ) :: rest ->
+        tok :: rest ->
             let
                 separator =
                     case previous of
@@ -306,7 +374,7 @@ viewTokens previous tokens =
                             []
 
                         Just True ->
-                            if isKey then
+                            if tok.isKey && tok.prefix == "" then
                                 [ text "\u{2009}" ]
 
                             else
@@ -316,23 +384,35 @@ viewTokens previous tokens =
                             [ text " " ]
 
                 piece =
-                    if isKey then
-                        [ kbd keyCapStyles [ text token ] ]
+                    if tok.isKey then
+                        (if tok.prefix == "" then
+                            []
+
+                         else
+                            [ text tok.prefix ]
+                        )
+                            ++ [ kbd keyCapStyles [ text tok.core ] ]
+                            ++ (if tok.suffix == "" then
+                                    []
+
+                                else
+                                    [ text tok.suffix ]
+                               )
 
                     else
-                        [ text token ]
+                        [ text (tok.prefix ++ tok.core ++ tok.suffix) ]
             in
-            separator ++ piece ++ viewTokens (Just isKey) rest
+            separator ++ piece ++ viewTokens (Just (tok.isKey && tok.suffix == "")) rest
 
 
 {-| Whether a token is a key cap rather than a word. Key names are listed
 explicitly. Other short tokens count as keys only when they contain no lowercase
 letters, so "W", "[" and "5" are keys while "Drag", "Click" and "a" are words.
-A lone "+" is always a plain sign.
+Separator punctuation and a lone "+" (handled in `tagTokens`) stay plain text.
 -}
 isKeyToken : String -> Bool
 isKeyToken token =
-    if token == "+" then
+    if List.member token plainPunctuation then
         False
 
     else
@@ -340,12 +420,17 @@ isKeyToken token =
             || (String.length token <= 6 && not (String.any Char.isLower token))
 
 
+plainPunctuation : List String
+plainPunctuation =
+    [ "+", "·", "–", "—", "…" ]
+
+
 {-| Key names that are longer than the short-token rule allows, or that would
 otherwise be mistaken for plain words.
 -}
 namedKeys : List String
 namedKeys =
-    [ "Esc", "Enter", "Shift", "Ctrl", "Space", "Delete", "Arrows", "Home", "PageUp", "PageDown", "Tab", "Backspace" ]
+    [ "Esc", "Enter", "Shift", "Ctrl", "Alt", "Space", "Delete", "Arrows", "Home", "PageUp", "PageDown", "PgUp", "PgDn", "Tab", "Backspace" ]
 
 
 {-| Styling for a key cap.

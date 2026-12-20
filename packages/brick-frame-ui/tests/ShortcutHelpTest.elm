@@ -114,4 +114,28 @@ suite =
                     |> Query.fromHtml
                     |> Query.find [ Selector.tag "h3" ]
                     |> Query.has [ Selector.text "More" ]
+        , test "keycaps handle Alt, PgUp/PgDn, bullet separator, parenthesized keys, and zoom + vs chord +" <|
+            \_ ->
+                let
+                    cfg =
+                        { rows =
+                            [ ( "Keys"
+                              , [ ( "Alt while dragging", "No snap" )
+                                , ( "Q / PgDn  ·  E / PgUp", "Vertical" )
+                                , ( "Drag a part (V or T)", "Move" )
+                                , ( "Wheel, + -", "Zoom" )
+                                , ( "Shift + drag", "Pan" )
+                                ]
+                              )
+                            ]
+                        , onClose = Close
+                        }
+
+                    caps =
+                        ShortcutHelp.view cfg
+                            |> Query.fromHtml
+                            |> Query.findAll [ Selector.tag "kbd" ]
+                in
+                caps
+                    |> Query.count (Expect.equal 10)
         ]

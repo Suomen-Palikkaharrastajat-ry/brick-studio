@@ -269,5 +269,16 @@ suite =
                     Shortcuts.helpRows
                         |> List.all (\( _, rows ) -> not (List.isEmpty rows))
                         |> Expect.equal True
+            , test "lists both fit keys and both help keys that actionFor maps" <|
+                \_ ->
+                    let
+                        keys =
+                            List.concatMap (Tuple.second >> List.map Tuple.first) Shortcuts.helpRows
+                    in
+                    Expect.equal
+                        ( ( True, True ), [ Just FitView, Just FitView, Just ToggleHelp, Just ToggleHelp ] )
+                        ( ( List.member "F / Home" keys, List.member "? / /" keys )
+                        , List.map action [ "f", "Home", "?", "/" ]
+                        )
             ]
         ]

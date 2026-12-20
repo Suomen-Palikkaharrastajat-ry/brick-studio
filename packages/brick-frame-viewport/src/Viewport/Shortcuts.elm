@@ -360,7 +360,7 @@ helpRows =
       )
     , ( "View"
       , [ ( "G", "Street level on / off" )
-        , ( "F", "Fit whole model" )
+        , ( "F / Home", "Fit whole model" )
         , ( "1 2 3 4", "Front / back / left / right" )
         , ( "5 6", "Top / bottom" )
         , ( "`", "3/4 view" )
@@ -368,7 +368,7 @@ helpRows =
       )
     , ( "Other"
       , [ ( "Space", "Play / pause" )
-        , ( "?", "This list" )
+        , ( "? / /", "This list" )
         , ( "Esc", "Close, then leave street level" )
         ]
       )
