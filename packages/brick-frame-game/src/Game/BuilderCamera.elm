@@ -181,6 +181,7 @@ viewToggleButton cfg =
          , Attr.style "color" "#f8fafc"
          , Attr.style "cursor" "pointer"
          , Attr.style "touch-action" "manipulation"
+         , Attr.style "pointer-events" "auto"
          , Attr.style "transition" "all 0.15s ease"
          ]
             ++ testIdAttrs

@@ -39,11 +39,11 @@ suite =
                     , \_ -> BuilderLayout.stackColourAboveParts { width = 1024, height = 768 } |> Expect.equal False
                     ]
                     ()
-        , test "dockHeight adjusts for tall narrow phones and short landscape screens" <|
+        , test "dockHeight adjusts for tall narrow phones and keeps short landscape unclipped" <|
             \_ ->
                 Expect.all
                     [ \_ -> BuilderLayout.dockHeight { width = 390, height = 844 } |> Expect.equal 180
-                    , \_ -> BuilderLayout.dockHeight { width = 844, height = 390 } |> Expect.equal 120
+                    , \_ -> BuilderLayout.dockHeight { width = 844, height = 390 } |> Expect.equal 144
                     , \_ -> BuilderLayout.dockHeight { width = 1280, height = 800 } |> Expect.equal 144
                     ]
                     ()

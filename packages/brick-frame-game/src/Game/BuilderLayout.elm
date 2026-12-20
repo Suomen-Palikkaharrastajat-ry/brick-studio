@@ -70,7 +70,8 @@ stackColourAboveParts size =
 {-| Recommended bottom dock height in pixels (before safe-area inset).
 
   - Tall narrow phones (`stackColourAboveParts`): `180` px
-  - Short landscape screens (`height <= 520`): `120` px
+  - Short landscape screens (`height <= 520`): `144` px
+    (fits the 44 px modelling toolbar + 78 px palette row + gaps/padding)
   - Standard viewports: `144` px
 
 -}
@@ -80,7 +81,7 @@ dockHeight size =
         180
 
     else if isShortLandscape size.height then
-        120
+        144
 
     else
         144
