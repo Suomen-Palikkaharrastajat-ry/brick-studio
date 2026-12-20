@@ -3,6 +3,9 @@ module Game.BuildHistory exposing
     , empty, maxEntries, record, remove
     , entries, latest, member
     , toJson, fromJson
+    , Session, emptySession, withHistory
+    , markEdited, beginSession, setClock
+    , recordIfChanged, pruneCode, mergePreviews
     )
 
 {-| The build history of a game's vehicle editor (the ship editor of Brick
@@ -21,13 +24,20 @@ session is added in front. The editor starts a new session at its boundaries
 history keeps one entry per finished stretch of editing. The same build is
 never listed twice, and only the newest `maxEntries` are kept.
 
+`Session` bundles the history with the autosave clock, session id, debounce
+revision, last saved build link, and rendered preview cache.
+
 @docs Entry, History
 @docs empty, maxEntries, record, remove
 @docs entries, latest, member
 @docs toJson, fromJson
+@docs Session, emptySession, withHistory
+@docs markEdited, beginSession, setClock
+@docs recordIfChanged, pruneCode, mergePreviews
 
 -}
 
+import Dict exposing (Dict)
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
@@ -196,3 +206,136 @@ entryDecoder =
                 else
                     Decode.succeed e
             )
+
+
+{-| Combined autosave session, history, debounce revision, and preview cache
+for a game's vehicle editor.
+-}
+type alias Session =
+    { history : History
+    , clock : Int
+    , session : Maybe Int
+    , lastSession : Int
+    , revision : Int
+    , savedCode : String
+    , previews : Dict String String
+    }
+
+
+{-| Empty autosave session with no saved history or previews.
+-}
+emptySession : Session
+emptySession =
+    { history = empty
+    , clock = 0
+    , session = Nothing
+    , lastSession = 0
+    , revision = 0
+    , savedCode = ""
+    , previews = Dict.empty
+    }
+
+
+{-| Replace the history stored inside a `Session`.
+-}
+withHistory : History -> Session -> Session
+withHistory nextHistory state =
+    { state | history = nextHistory }
+
+
+{-| Increment the edit revision and return `( newRevision, updatedSession )`
+for scheduling a debounced autosave.
+-}
+markEdited : Session -> ( Int, Session )
+markEdited state =
+    let
+        nextRev : Int
+        nextRev =
+            state.revision + 1
+    in
+    ( nextRev, { state | revision = nextRev } )
+
+
+{-| End the active editing session so the next save starts a new history entry.
+-}
+beginSession : Session -> Session
+beginSession state =
+    { state | session = Nothing }
+
+
+{-| Update the session clock (milliseconds since the epoch).
+-}
+setClock : Int -> Session -> Session
+setClock now state =
+    { state | clock = now }
+
+
+{-| Save a build snapshot into the session history if `code` is non-empty and
+differs from `savedCode`.
+
+Allocates `lastSession + 1` when `session` is `Nothing`. Returns
+`( True, updated )` when the stored history changed, or `( False, updated )`
+when skipped or unchanged.
+
+-}
+recordIfChanged : { code : String, base : String, parts : Int, now : Int } -> Session -> ( Bool, Session )
+recordIfChanged input state =
+    if String.isEmpty input.code || input.code == state.savedCode then
+        ( False, state )
+
+    else
+        let
+            sessionId : Int
+            sessionId =
+                case state.session of
+                    Just id ->
+                        id
+
+                    Nothing ->
+                        state.lastSession + 1
+
+            saved : History
+            saved =
+                record
+                    { code = input.code
+                    , base = input.base
+                    , parts = input.parts
+                    , savedAt = input.now
+                    , session = sessionId
+                    }
+                    state.history
+
+            next : Session
+            next =
+                { state
+                    | history = saved
+                    , clock = input.now
+                    , session = Just sessionId
+                    , lastSession = max sessionId state.lastSession
+                    , savedCode = input.code
+                }
+        in
+        ( saved /= state.history, next )
+
+
+{-| Remove `code` from the session history and clear `savedCode` if it matched.
+-}
+pruneCode : String -> Session -> Session
+pruneCode code state =
+    { state
+        | history = remove code state.history
+        , savedCode =
+            if state.savedCode == code then
+                ""
+
+            else
+                state.savedCode
+    }
+
+
+{-| Merge rendered preview data URLs into the session preview cache, with new
+entries replacing existing ones for the same key.
+-}
+mergePreviews : Dict String String -> Session -> Session
+mergePreviews incoming state =
+    { state | previews = Dict.union incoming state.previews }

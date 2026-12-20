@@ -2,18 +2,24 @@ module Game.BuilderPad exposing
     ( RepeatSource(..), RepeatDir(..), GamepadRepeat
     , repeatInitialDelay, repeatInterval
     , heldDirection, edgeDirection, arm, tick
+    , YButtonState(..), yIdle, pressY, markYChord, releaseY
+    , cycleTab, yChordTurn, directionToNudge
     , gridMove
     , cursorAttribute
     )
 
 {-| Shared controller plumbing for the Brick Frame builders (Brick Play's
-sandbox, Brick Racers' car editor and Brick Sails' ship editor).
+sandbox, Brick Racers' car editor, Brick Sails' ship editor, and Brick City).
 
 Held `Left Stick` / `D-Pad` directions auto-repeat like a keyboard: one step on
 the press, then after `repeatInitialDelay` one step every `repeatInterval`.
 A repeat is only ever armed by a fresh press (`arm` with `edgeDirection`), so a
 direction that is still held after a `Y` + direction turn, a tab switch or a
 modal closing never starts moving the selection on its own.
+
+`YButtonState` tracks whether holding `Y` fired a `Y` + direction turn chord so
+releasing `Y` only tap-turns when no chord ran. `cycleTab`, `yChordTurn`, and
+`directionToNudge` provide the shared tab-cycling and direction-mapping helpers.
 
 `gridMove` walks a cursor through card grids split into titled sections (the
 part catalog's categories, saved builds above starter hulls) so `Up` / `Down`
@@ -23,6 +29,8 @@ highlighted card so the gamepad runtime (`gamepad.js`) can scroll it into view.
 @docs RepeatSource, RepeatDir, GamepadRepeat
 @docs repeatInitialDelay, repeatInterval
 @docs heldDirection, edgeDirection, arm, tick
+@docs YButtonState, yIdle, pressY, markYChord, releaseY
+@docs cycleTab, yChordTurn, directionToNudge
 @docs gridMove
 @docs cursorAttribute
 
@@ -31,6 +39,7 @@ highlighted card so the gamepad runtime (`gamepad.js`) can scroll it into view.
 import Game.Gamepad as Gamepad
 import Html
 import Html.Attributes as Attr
+import Studio.Shortcuts as StudioShortcuts
 
 
 {-| Which control produced a direction: the analog Left Stick or the D-Pad.
@@ -320,3 +329,134 @@ so a long catalog never leaves the cursor off-screen.
 cursorAttribute : Html.Attribute msg
 cursorAttribute =
     Attr.attribute "data-gamepad-cursor" "true"
+
+
+{-| Whether the controller `Y` button is idle or held (and if held, whether a
+`Y` + direction turn chord already ran during this hold).
+-}
+type YButtonState
+    = YIdle
+    | YHeld { usedChord : Bool }
+
+
+{-| Idle `Y` button state.
+-}
+yIdle : YButtonState
+yIdle =
+    YIdle
+
+
+{-| Enter the held `Y` button state with no chord used yet.
+-}
+pressY : YButtonState
+pressY =
+    YHeld { usedChord = False }
+
+
+{-| Record that a `Y` + direction turn chord fired while `Y` was held, so
+releasing `Y` does not also perform a tap turn.
+-}
+markYChord : YButtonState -> YButtonState
+markYChord state =
+    case state of
+        YHeld _ ->
+            YHeld { usedChord = True }
+
+        YIdle ->
+            YIdle
+
+
+{-| Handle a gamepad snapshot for the `Y` button hold state.
+
+Returns `( nextState, shouldTapTurn )`: when `isHeld` is `True`, the state is
+preserved and `shouldTapTurn` is `False`; when `isHeld` is `False`, the state
+resets to `YIdle` and `shouldTapTurn` is `True` only if `Y` was held without
+firing a chord.
+
+-}
+releaseY : Bool -> YButtonState -> ( YButtonState, Bool )
+releaseY isHeld state =
+    if isHeld then
+        ( state, False )
+
+    else
+        case state of
+            YHeld { usedChord } ->
+                ( YIdle, not usedChord )
+
+            YIdle ->
+                ( YIdle, False )
+
+
+{-| Cycle forward or backward through a list of tabs with wrap-around.
+
+If `tabs` is empty, `current` is returned unchanged. If `current` is not in
+`tabs`, cycling starts from index `0`.
+
+-}
+cycleTab : List tab -> tab -> Int -> tab
+cycleTab tabs current delta =
+    let
+        count : Int
+        count =
+            List.length tabs
+    in
+    if count == 0 then
+        current
+
+    else
+        let
+            idx : Int
+            idx =
+                tabs
+                    |> List.indexedMap Tuple.pair
+                    |> List.filter (\( _, tab ) -> tab == current)
+                    |> List.head
+                    |> Maybe.map Tuple.first
+                    |> Maybe.withDefault 0
+
+            nextIdx : Int
+            nextIdx =
+                modBy count (idx + delta)
+        in
+        tabs
+            |> List.drop nextIdx
+            |> List.head
+            |> Maybe.withDefault current
+
+
+{-| Map a controller direction pressed while holding `Y` to a studio turn
+direction.
+-}
+yChordTurn : RepeatDir -> StudioShortcuts.TurnDirection
+yChordTurn dir =
+    case dir of
+        RepeatLeft ->
+            StudioShortcuts.TurnLeft
+
+        RepeatRight ->
+            StudioShortcuts.TurnRight
+
+        RepeatUp ->
+            StudioShortcuts.TipForward
+
+        RepeatDown ->
+            StudioShortcuts.TipBackward
+
+
+{-| Map a controller direction to a camera-relative horizontal nudge direction.
+-}
+directionToNudge : RepeatDir -> StudioShortcuts.NudgeDirection
+directionToNudge dir =
+    case dir of
+        RepeatLeft ->
+            StudioShortcuts.Left
+
+        RepeatRight ->
+            StudioShortcuts.Right
+
+        RepeatUp ->
+            StudioShortcuts.Away
+
+        RepeatDown ->
+            StudioShortcuts.Toward
