@@ -78,6 +78,47 @@ suite =
                     , \_ ->
                         QrShare.parseScanned racerScan "https://pienajot.palikkaharrastajat.fi/#map=desert-1&b/abc_-09"
                             |> Expect.equal (Ok "#b/abc_-09")
+                    , \_ ->
+                        QrShare.parseScanned racerScan "https://rakenna.palikkaharrastajat.fi/#/game/ROOM1"
+                            |> Expect.equal (Err PlayLink)
+                    , \_ ->
+                        QrShare.parseScanned racerScan "#/game/ROOM1/watch"
+                            |> Expect.equal (Err PlayLink)
+                    ]
+                    ()
+        , test "parseScannedForPlay accepts cross-app build links and rejects live/game/room routes" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        QrShare.parseScannedForPlay "https://rakenna.palikkaharrastajat.fi/#b/abc_-09"
+                            |> Expect.equal (Ok "#b/abc_-09")
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://pienajot.palikkaharrastajat.fi/#map=x&b/car123"
+                            |> Expect.equal (Ok "#b/car123")
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://ohoi.palikkaharrastajat.fi/#b/ship123"
+                            |> Expect.equal (Ok "#b/ship123")
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://rakenna.palikkaharrastajat.fi/#/play/ROOM1/b/kit123"
+                            |> Expect.equal (Ok "#b/kit123")
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://studio.palikkaharrastajat.fi/#model=1%204%200&parts=3001"
+                            |> Expect.equal (Ok "#model=1%204%200&parts=3001")
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://rakenna.palikkaharrastajat.fi/#/watch/ROOM1"
+                            |> Expect.equal (Err PlayLink)
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://rakenna.palikkaharrastajat.fi/#/grid/ROOM1"
+                            |> Expect.equal (Err PlayLink)
+                    , \_ ->
+                        QrShare.parseScannedForPlay "https://rakenna.palikkaharrastajat.fi/#/game/ROOM1"
+                            |> Expect.equal (Err PlayLink)
+                    , \_ ->
+                        QrShare.parseScannedForPlay "#room=ABCD"
+                            |> Expect.equal (Err RoomLink)
+                    , \_ ->
+                        QrShare.parseScannedForPlay "hello world"
+                            |> Expect.equal (Err NotABuildLink)
                     ]
                     ()
         ]
