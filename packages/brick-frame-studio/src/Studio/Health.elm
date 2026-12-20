@@ -7,6 +7,7 @@ module Studio.Health exposing
     , describeIn
     , isTechnicJoined
     , plan
+    , restudDelta
     )
 
 {-| Build health for Brick Play's "Tidy up": which parts of a document sit off
@@ -65,7 +66,7 @@ import Gear.Detect as Detect
 import Gear.Types exposing (GearSpec)
 import I18n exposing (Language(..))
 import LDraw.Connectivity as Connectivity exposing (ConnectionType(..), OBB, PartConnectivity)
-import LDraw.Document as Document exposing (Document)
+import LDraw.Document as Document exposing (Document, Placement)
 import LDraw.Resolve exposing (PartCache, PartStatus(..))
 import LDraw.Types exposing (LDrawLine(..))
 import Math.Matrix4 as Mat4 exposing (Mat4)
@@ -1256,6 +1257,151 @@ othersOf item list =
 translated : Float -> Float -> Mat4 -> Mat4
 translated dx dz matrix =
     Mat4.mul (Mat4.makeTranslate3 dx 0 dz) matrix
+
+
+{-| The translation that puts the first stud-ruled part of `ids` back on the
+stud lattice in `doc`, expressed in the active submodel's frame (`accum` maps
+that frame to world space; pass `Nothing` when already working in the main
+submodel).
+
+Stud-lattice alignment and `Connectivity.isStudRuled` are evaluated in world
+space; the Technic-joint exemption (`isTechnicJoined`) is evaluated in the
+submodel's own frame, where both `ids` and `placements` sit. Returns `Nothing`
+when no part of `ids` is stud-ruled, the selection is already aligned (within
+1e-4 LDU), `accum` is not invertible, or a part of `ids` is Technic-joined to
+a placement in `placements` outside `ids`.
+
+Callers decide whether fine mode or grid-step settings suppress the re-snap.
+
+-}
+restudDelta :
+    (String -> Maybe (List LDrawLine))
+    -> Maybe Mat4
+    -> List Placement
+    -> Document
+    -> List Int
+    -> Maybe Vec3
+restudDelta resolveLines maybeAccum placements doc ids =
+    let
+        selectedPlacements =
+            List.filterMap (\id -> Document.getPlacement id doc) ids
+
+        selectedConns =
+            Connectivity.connectivityTable resolveLines (List.map .part selectedPlacements)
+
+        selected =
+            List.map
+                (\p -> ( p, Connectivity.connectivityIn selectedConns resolveLines p.part ))
+                selectedPlacements
+    in
+    if isTechnicHeld resolveLines placements ids selected then
+        Nothing
+
+    else
+        restudFirstInFrame maybeAccum selected
+
+
+{-| Whether one of the `selected` placements (with their connectivity) is
+Technic-joined in the submodel's frame to a placement in `placements` outside
+`ids`.
+-}
+isTechnicHeld :
+    (String -> Maybe (List LDrawLine))
+    -> List Placement
+    -> List Int
+    -> List ( Placement, PartConnectivity )
+    -> Bool
+isTechnicHeld resolveLines placements ids selected =
+    let
+        withTechnic =
+            List.filter (\( _, conn ) -> List.any (.connType >> isTechnicType) conn.connections) selected
+    in
+    if List.isEmpty withTechnic then
+        False
+
+    else
+        let
+            idSet =
+                Set.fromList ids
+
+            others =
+                List.filter (\p -> not (Set.member p.id idSet)) placements
+
+            conns =
+                Connectivity.connectivityTable resolveLines (List.map .part others)
+
+            otherConns =
+                List.map (\o -> ( Connectivity.connectivityIn conns resolveLines o.part, o.matrix )) others
+        in
+        List.any
+            (\( p, conn ) -> List.any (isTechnicJoined ( conn, p.matrix )) otherConns)
+            withTechnic
+
+
+restudFirstInFrame : Maybe Mat4 -> List ( Placement, PartConnectivity ) -> Maybe Vec3
+restudFirstInFrame maybeAccum selected =
+    let
+        toWorldMatrix matrix =
+            case maybeAccum of
+                Just accum ->
+                    Mat4.mul accum matrix
+
+                Nothing ->
+                    matrix
+
+        studded =
+            selected
+                |> List.filterMap
+                    (\( p, conn ) ->
+                        let
+                            worldMatrix =
+                                toWorldMatrix p.matrix
+                        in
+                        if Connectivity.isStudRuled conn worldMatrix then
+                            Just ( conn, worldMatrix )
+
+                        else
+                            Nothing
+                    )
+                |> List.head
+    in
+    case studded of
+        Just ( conn, worldMatrix ) ->
+            let
+                origin =
+                    Mat4.transform worldMatrix (vec3 0 0 0)
+
+                offset =
+                    Connectivity.studOffset conn worldMatrix
+
+                dx =
+                    DragPlane.snapTo offset.x latticeStep (Vec3.getX origin) - Vec3.getX origin
+
+                dz =
+                    DragPlane.snapTo offset.z latticeStep (Vec3.getZ origin) - Vec3.getZ origin
+            in
+            if abs dx < 1.0e-4 && abs dz < 1.0e-4 then
+                Nothing
+
+            else
+                case maybeAccum of
+                    Nothing ->
+                        Just (vec3 dx 0 dz)
+
+                    Just accum ->
+                        case Mat4.inverse accum of
+                            Just inv ->
+                                Just
+                                    (Vec3.sub
+                                        (Mat4.transform inv (Vec3.add origin (vec3 dx 0 dz)))
+                                        (Mat4.transform inv origin)
+                                    )
+
+                            Nothing ->
+                                Nothing
+
+        Nothing ->
+            Nothing
 
 
 originXZ : Mat4 -> ( Float, Float )

@@ -176,6 +176,43 @@ suite =
                     |> origin
                     |> (\( x, _, _ ) -> x)
                     |> Expect.equal 40
+        , test "an 8x8x32 lot rejects stud spots outside X/Z bounds and caps resting height at maxHeight 256" <|
+            \_ ->
+                let
+                    options =
+                        { hangClips = False
+                        , liftUntilClear = False
+                        , lot = Just { halfWidth = 80, maxHeight = 256, floorY = 0 }
+                        , emptyTarget = Just (vec3 0 0 0)
+                        }
+
+                    outsideBuild =
+                        [ at "3005.dat" 90 -24 0 ]
+
+                    outsideSpot =
+                        DropPlacement.studSpot options
+                            DropPlacement.catalogLookup
+                            outsideBuild
+                            (DropPlacement.localInfo DropPlacement.catalogLookup "3005.dat")
+                            (vec3 90 0 0)
+
+                    tallBuild =
+                        [ at "3001.dat" 0 -240 0 ]
+
+                    cappedY =
+                        DropPlacement.restOn options
+                            DropPlacement.catalogLookup
+                            tallBuild
+                            (DropPlacement.localInfo DropPlacement.catalogLookup "3001.dat")
+                            (vec3 0 0 0)
+                            |> origin
+                            |> (\( _, y, _ ) -> y)
+                in
+                Expect.all
+                    [ \_ -> outsideSpot |> Expect.equal Nothing
+                    , \_ -> cappedY |> Expect.equal -252
+                    ]
+                    ()
         , test "a part that fits on no free studs as it is goes on them turned a quarter (a 2 x 4 across a narrow deck between big tyres)" <|
             \_ ->
                 let

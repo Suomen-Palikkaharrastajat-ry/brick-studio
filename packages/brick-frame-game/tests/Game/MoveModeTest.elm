@@ -4,13 +4,18 @@ module Game.MoveModeTest exposing (suite)
 -}
 
 import Expect
-import Game.MoveMode as MoveMode exposing (StepSize(..))
+import Game.MoveMode as MoveMode
+import Html.Attributes as Attr
+import I18n exposing (Language(..))
 import LDraw.Document as Document
 import Math.Matrix4 as Mat4
 import Set
 import Studio.Core as Core
 import Studio.Shortcuts as StudioShortcuts
+import Studio.Step exposing (StepSize(..))
 import Test exposing (Test, describe, test)
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector
 
 
 testStudio : Core.Model
@@ -101,4 +106,42 @@ suite =
                     , \_ -> Expect.equal Nothing slow.opened
                     ]
                     ()
+        , test "toolbar on narrow 360px phone keeps Undo, Redo, step sizes, and Done visible in a 2-row layout" <|
+            \_ ->
+                MoveMode.toolbar
+                    { language = En
+                    , width = 360
+                    , movable = True
+                    , canUndo = True
+                    , canRedo = True
+                    , stepSize = HalfStud
+                    , toolbarLabel = "Move brick"
+                    , undoLabel = "Undo"
+                    , redoLabel = "Redo"
+                    , moveLeftLabel = "Left"
+                    , moveRightLabel = "Right"
+                    , moveAwayLabel = "Away"
+                    , moveTowardLabel = "Toward"
+                    , moveUpLabel = "Up"
+                    , moveDownLabel = "Down"
+                    , stepGroupLabel = "Step size"
+                    , bitLabel = "Bit"
+                    , doneLabel = "Done"
+                    , onUndo = ()
+                    , onRedo = ()
+                    , onMove = \_ -> ()
+                    , onSetStepSize = \_ -> ()
+                    , onClose = ()
+                    }
+                    |> Query.fromHtml
+                    |> Expect.all
+                        [ Query.has [ Selector.attribute (Attr.attribute "data-testid" "movement-toolbar") ]
+                        , Query.has [ Selector.style "flex-direction" "column" ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Undo") ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Redo") ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Stud step") ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Half-stud step") ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Bit step") ]
+                        , Query.has [ Selector.attribute (Attr.attribute "aria-label" "Done") ]
+                        ]
         ]

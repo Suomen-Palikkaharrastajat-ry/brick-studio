@@ -1761,13 +1761,7 @@ rotateSelectionBy axis angle model =
 
 
 {-| The X/Z move that puts a turned selection back on the stud lattice (see
-`DragPlane.snapTo`). It is worked out for the first stud-ruled part of `ids`
-(in id order; `Connectivity.isStudRuled`, the rule Health judges by: studs or
-anti-studs, upright) and applies to the whole selection, so a group moves
-rigidly. Nothing when fine mode is on, no part is stud-ruled, the selection is
-already aligned, or a selected part is Technic-joined to a part outside it
-(`Health.isTechnicJoined`: a pin or axle holds it where it is, and Health does
-not judge it either).
+`Health.restudDelta`). Nothing when fine mode is on.
 -}
 restudDelta : Model -> Document -> List Int -> Maybe Vec3
 restudDelta model doc ids =
@@ -1775,100 +1769,12 @@ restudDelta model doc ids =
         Nothing
 
     else
-        let
-            selected =
-                ids
-                    |> List.filterMap (\id -> Document.getPlacement id doc)
-                    |> List.map (\p -> ( p, Connectivity.extractPartConnectivity p.part (resolvedLines model) ))
-        in
-        if technicHeld model doc ids selected then
+        Health.restudDelta
+            (resolvedLines model)
             Nothing
-
-        else
-            restudFirst selected
-
-
-{-| Whether one of the `selected` placements (with their connectivity) is
-Technic-joined to a placement of `doc` outside `ids`.
--}
-technicHeld : Model -> Document -> List Int -> List ( Placement, PartConnectivity ) -> Bool
-technicHeld model doc ids selected =
-    let
-        withTechnic =
-            List.filter (\( _, conn ) -> List.any (.connType >> isTechnicConnection) conn.connections) selected
-    in
-    if List.isEmpty withTechnic then
-        False
-
-    else
-        let
-            others =
-                Document.mainPlacements doc
-                    |> List.filter (\p -> not (List.member p.id ids))
-
-            conns =
-                Connectivity.connectivityTable (resolvedLines model) (List.map .part others)
-
-            otherConns =
-                List.map (\o -> ( Connectivity.connectivityIn conns (resolvedLines model) o.part, o.matrix )) others
-        in
-        List.any
-            (\( p, conn ) -> List.any (Health.isTechnicJoined ( conn, p.matrix )) otherConns)
-            withTechnic
-
-
-isTechnicConnection : Connectivity.ConnectionType -> Bool
-isTechnicConnection connType =
-    case connType of
-        Connectivity.TechnicPinMale _ ->
-            True
-
-        Connectivity.TechnicPinFemale _ ->
-            True
-
-        Connectivity.TechnicAxleMale _ ->
-            True
-
-        Connectivity.TechnicAxleFemale _ ->
-            True
-
-        _ ->
-            False
-
-
-restudFirst : List ( Placement, PartConnectivity ) -> Maybe Vec3
-restudFirst selected =
-    selected
-        |> List.filterMap
-            (\( p, conn ) ->
-                if Connectivity.isStudRuled conn p.matrix then
-                    Just ( conn, p )
-
-                else
-                    Nothing
-            )
-        |> List.head
-        |> Maybe.andThen
-            (\( conn, p ) ->
-                let
-                    origin =
-                        Transform.position p.matrix
-
-                    offset =
-                        Connectivity.studOffset conn p.matrix
-
-                    dx =
-                        DragPlane.snapTo offset.x studPitch (Vec3.getX origin) - Vec3.getX origin
-
-                    dz =
-                        DragPlane.snapTo offset.z studPitch (Vec3.getZ origin) - Vec3.getZ origin
-                in
-                if abs dx < 1.0e-4 && abs dz < 1.0e-4 then
-                    Nothing
-
-                else
-                    Just (vec3 dx 0 dz)
-            )
+            (Document.mainPlacements doc)
+            doc
+            ids
 
 
 {-| The stud pitch (LDU): studded parts sit on a lattice of this pitch, offset by

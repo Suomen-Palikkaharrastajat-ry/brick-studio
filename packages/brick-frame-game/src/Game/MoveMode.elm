@@ -1,6 +1,6 @@
 module Game.MoveMode exposing
     ( LastTap
-    , StepSize(..)
+    , StepSize
     , ToolbarConfig
     , builderNudgeSteps
     , canMove
@@ -16,11 +16,13 @@ module Game.MoveMode exposing
 
 {-| Shared movement mode for the Brick Frame game builders (`Pages.Build`):
 double-tapping or selecting a non-base brick opens a touch-friendly 6-direction
-nudge toolbar with `Stud`, `HalfStud`, and `Bit` step sizes, while keeping any
-locked starter base in place.
+nudge toolbar with `Stud`, `HalfStud`, and `Bit` step sizes (`Studio.Step`),
+while keeping any locked starter base in place.
 -}
 
 import FeatherIcons
+import Game.BuilderLayout as BuilderLayout
+import Game.BuilderToolbar as BuilderToolbar
 import Html exposing (Html, button, div, text)
 import Html.Attributes as Attr
 import Html.Events exposing (onClick)
@@ -29,14 +31,13 @@ import LDraw.Document as Document
 import Set exposing (Set)
 import Studio.Core as Core
 import Studio.Shortcuts as StudioShortcuts
+import Studio.Step as Step
 
 
-{-| Step size of movement-mode nudges.
+{-| Step size of movement-mode nudges, re-aliased from `Studio.Step.StepSize`.
 -}
-type StepSize
-    = Stud
-    | HalfStud
-    | Bit
+type alias StepSize =
+    Step.StepSize
 
 
 {-| Timestamp and selection of the most recent tap for double-tap detection.
@@ -94,16 +95,8 @@ builderNudgeSteps =
 {-| LDU nudge distances for a movement-mode `StepSize`.
 -}
 stepDistances : StepSize -> { horizontal : Float, vertical : Float }
-stepDistances size =
-    case size of
-        Stud ->
-            { horizontal = 20, vertical = 24 }
-
-        HalfStud ->
-            { horizontal = 10, vertical = 8 }
-
-        Bit ->
-            { horizontal = 1, vertical = 1 }
+stepDistances =
+    Step.steps
 
 
 {-| Whether the selection holds at least one movable placement that is not
@@ -239,52 +232,90 @@ moveSelected size direction studio =
 
 
 {-| Render the movement toolbar above the parts dock.
+
+On narrow viewports (`width < 640`), the toolbar splits into two centered rows
+so `Undo`, `Redo`, `Stud`/`½`/`Bit`, and `Done` stay immediately visible on
+360–390px phones without hiding controls or requiring horizontal scrolling.
+
 -}
 toolbar : ToolbarConfig msg -> Html msg
 toolbar cfg =
     let
         enabledIf : Bool -> msg -> Maybe msg
-        enabledIf ok msg =
-            if ok then
-                Just msg
-
-            else
-                Nothing
+        enabledIf =
+            BuilderToolbar.enabledIf
 
         move : StudioShortcuts.NudgeDirection -> String -> FeatherIcons.Icon -> Html msg
         move direction label icon =
             toolButton label icon (enabledIf cfg.movable (cfg.onMove direction))
-    in
-    div
-        [ Attr.attribute "data-testid" "movement-toolbar"
-        , Attr.attribute "role" "toolbar"
-        , Attr.attribute "aria-label" cfg.toolbarLabel
-        , Attr.style "display" "flex"
-        , Attr.style "align-items" "center"
-        , Attr.style "justify-content" "safe center"
-        , Attr.style "gap" "6px"
-        , Attr.style "flex-shrink" "0"
-        , Attr.style "overflow-x" "auto"
-        ]
-        [ if cfg.width >= 640 then
+
+        directionButtons : List (Html msg)
+        directionButtons =
+            [ move StudioShortcuts.Left cfg.moveLeftLabel FeatherIcons.chevronLeft
+            , move StudioShortcuts.Right cfg.moveRightLabel FeatherIcons.chevronRight
+            , move StudioShortcuts.Away cfg.moveAwayLabel FeatherIcons.chevronUp
+            , move StudioShortcuts.Toward cfg.moveTowardLabel FeatherIcons.chevronDown
+            , move StudioShortcuts.Up cfg.moveUpLabel FeatherIcons.arrowUp
+            , move StudioShortcuts.Down cfg.moveDownLabel FeatherIcons.arrowDown
+            ]
+
+        undoButton : Html msg
+        undoButton =
             toolButton cfg.undoLabel FeatherIcons.cornerUpLeft (enabledIf cfg.canUndo cfg.onUndo)
 
-          else
-            text ""
-        , if cfg.width >= 640 then
+        redoButton : Html msg
+        redoButton =
             toolButton cfg.redoLabel FeatherIcons.cornerUpRight (enabledIf cfg.canRedo cfg.onRedo)
 
-          else
-            text ""
-        , move StudioShortcuts.Left cfg.moveLeftLabel FeatherIcons.chevronLeft
-        , move StudioShortcuts.Right cfg.moveRightLabel FeatherIcons.chevronRight
-        , move StudioShortcuts.Away cfg.moveAwayLabel FeatherIcons.chevronUp
-        , move StudioShortcuts.Toward cfg.moveTowardLabel FeatherIcons.chevronDown
-        , move StudioShortcuts.Up cfg.moveUpLabel FeatherIcons.arrowUp
-        , move StudioShortcuts.Down cfg.moveDownLabel FeatherIcons.arrowDown
-        , stepToggle cfg
-        , toolButton cfg.doneLabel FeatherIcons.check (Just cfg.onClose)
-        ]
+        doneButton : Html msg
+        doneButton =
+            toolButton cfg.doneLabel FeatherIcons.check (Just cfg.onClose)
+
+        row : List (Html msg) -> Html msg
+        row children =
+            div
+                [ Attr.style "display" "flex"
+                , Attr.style "align-items" "center"
+                , Attr.style "justify-content" "safe center"
+                , Attr.style "gap" "6px"
+                , Attr.style "max-width" "100%"
+                , Attr.style "overflow-x" "auto"
+                ]
+                children
+    in
+    if BuilderLayout.isNarrow cfg.width then
+        div
+            [ Attr.attribute "data-testid" "movement-toolbar"
+            , Attr.attribute "role" "toolbar"
+            , Attr.attribute "aria-label" cfg.toolbarLabel
+            , Attr.style "display" "flex"
+            , Attr.style "flex-direction" "column"
+            , Attr.style "align-items" "center"
+            , Attr.style "gap" "6px"
+            , Attr.style "flex-shrink" "0"
+            , Attr.style "max-width" "100%"
+            ]
+            [ row directionButtons
+            , row [ undoButton, redoButton, stepToggle cfg, doneButton ]
+            ]
+
+    else
+        div
+            [ Attr.attribute "data-testid" "movement-toolbar"
+            , Attr.attribute "role" "toolbar"
+            , Attr.attribute "aria-label" cfg.toolbarLabel
+            , Attr.style "display" "flex"
+            , Attr.style "align-items" "center"
+            , Attr.style "justify-content" "safe center"
+            , Attr.style "gap" "6px"
+            , Attr.style "flex-shrink" "0"
+            , Attr.style "max-width" "100%"
+            , Attr.style "overflow-x" "auto"
+            ]
+            ([ undoButton, redoButton ]
+                ++ directionButtons
+                ++ [ stepToggle cfg, doneButton ]
+            )
 
 
 stepToggle : ToolbarConfig msg -> Html msg
@@ -298,7 +329,7 @@ stepToggle cfg =
         , Attr.style "overflow" "hidden"
         , Attr.style "border" "1px solid rgba(255, 255, 255, 0.25)"
         ]
-        (List.map (stepButton cfg) [ Stud, HalfStud, Bit ])
+        (List.map (stepButton cfg) Step.all)
 
 
 stepButton : ToolbarConfig msg -> StepSize -> Html msg
@@ -310,7 +341,7 @@ stepButton cfg size =
     in
     button
         [ Attr.type_ "button"
-        , Attr.attribute "aria-label" (stepName cfg.language size)
+        , Attr.attribute "aria-label" (Step.name cfg.language size)
         , Attr.attribute "aria-pressed"
             (if selected then
                 "true"
@@ -318,7 +349,7 @@ stepButton cfg size =
              else
                 "false"
             )
-        , Attr.title (stepTip cfg.language size)
+        , Attr.title (Step.tip cfg.language size)
         , onClick (cfg.onSetStepSize size)
         , Attr.style "width" "44px"
         , Attr.style "height" "44px"
@@ -336,111 +367,16 @@ stepButton cfg size =
         , Attr.style "cursor" "pointer"
         , Attr.style "touch-action" "manipulation"
         ]
-        [ text (stepLabel cfg.bitLabel size) ]
-
-
-stepLabel : String -> StepSize -> String
-stepLabel bitLabel size =
-    case size of
-        Stud ->
-            "1"
-
-        HalfStud ->
-            "½"
-
-        Bit ->
-            bitLabel
-
-
-stepName : Language -> StepSize -> String
-stepName lang size =
-    case size of
-        Stud ->
-            I18n.ringStudStep lang
-
-        HalfStud ->
-            I18n.ringHalfStudStep lang
-
-        Bit ->
-            I18n.ringBitStep lang
-
-
-stepTip : Language -> StepSize -> String
-stepTip lang size =
-    case size of
-        Stud ->
-            I18n.ringStudStepTip lang
-
-        HalfStud ->
-            I18n.ringHalfStudStepTip lang
-
-        Bit ->
-            I18n.ringBitStepTip lang
+        [ text (Step.label cfg.bitLabel size) ]
 
 
 toolButton : String -> FeatherIcons.Icon -> Maybe msg -> Html msg
 toolButton label icon maybeMsg =
-    let
-        enabled : Bool
-        enabled =
-            maybeMsg /= Nothing
-    in
-    button
-        ([ Attr.type_ "button"
-         , Attr.attribute "aria-label" label
-         , Attr.title label
-         , Attr.disabled (not enabled)
-         , Attr.style "display" "inline-flex"
-         , Attr.style "align-items" "center"
-         , Attr.style "justify-content" "center"
-         , Attr.style "width" "44px"
-         , Attr.style "height" "44px"
-         , Attr.style "flex-shrink" "0"
-         , Attr.style "border-radius" "10px"
-         , Attr.style "border"
-            (if enabled then
-                "1px solid rgba(255, 255, 255, 0.25)"
-
-             else
-                "1px solid rgba(255, 255, 255, 0.08)"
-            )
-         , Attr.style "background"
-            (if enabled then
-                "rgba(30, 41, 59, 0.85)"
-
-             else
-                "rgba(15, 23, 42, 0.4)"
-            )
-         , Attr.style "color"
-            (if enabled then
-                "#f8fafc"
-
-             else
-                "#475569"
-            )
-         , Attr.style "cursor"
-            (if enabled then
-                "pointer"
-
-             else
-                "default"
-            )
-         , Attr.style "opacity"
-            (if enabled then
-                "1"
-
-             else
-                "0.35"
-            )
-         , Attr.style "touch-action" "manipulation"
-         , Attr.style "transition" "all 0.15s ease"
-         ]
-            ++ (case maybeMsg of
-                    Just msg ->
-                        [ onClick msg ]
-
-                    Nothing ->
-                        []
-               )
-        )
-        [ icon |> FeatherIcons.withSize 20 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+    BuilderToolbar.toolButton
+        { label = label
+        , icon = icon
+        , maybeMsg = maybeMsg
+        , xboxConnected = False
+        , xboxHint = Nothing
+        , testId = Nothing
+        }

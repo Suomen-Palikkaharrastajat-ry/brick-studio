@@ -4,8 +4,9 @@ module Game.BuilderPadTest exposing (suite)
 -}
 
 import Expect
-import Game.BuilderPad as BuilderPad exposing (RepeatDir(..), RepeatSource(..))
+import Game.BuilderPad as BuilderPad exposing (RepeatDir(..), RepeatSource(..), YButtonState(..))
 import Game.Gamepad as Gamepad
+import Studio.Shortcuts as StudioShortcuts
 import Test exposing (Test, describe, test)
 
 
@@ -128,5 +129,71 @@ suite =
                         [ BuilderPad.gridMove 4 [] RepeatDown 3
                         , BuilderPad.gridMove 4 [ 10 ] RepeatDown 11
                         ]
+            ]
+        , describe "YButtonState"
+            [ test "tap release fires tap turn once and resets to idle" <|
+                \_ ->
+                    BuilderPad.pressY
+                        |> BuilderPad.releaseY False
+                        |> Expect.equal ( BuilderPad.yIdle, True )
+            , test "releasing after a chord does not fire a tap turn" <|
+                \_ ->
+                    BuilderPad.pressY
+                        |> BuilderPad.markYChord
+                        |> BuilderPad.releaseY False
+                        |> Expect.equal ( BuilderPad.yIdle, False )
+            , test "staying held keeps state and does not fire tap turn" <|
+                \_ ->
+                    let
+                        held : YButtonState
+                        held =
+                            BuilderPad.markYChord BuilderPad.pressY
+                    in
+                    BuilderPad.releaseY True held
+                        |> Expect.equal ( held, False )
+            , test "releasing from idle is a no-op" <|
+                \_ ->
+                    BuilderPad.releaseY False BuilderPad.yIdle
+                        |> Expect.equal ( BuilderPad.yIdle, False )
+            ]
+        , describe "cycleTab"
+            [ test "wraps forward and backward" <|
+                \_ ->
+                    let
+                        tabs : List String
+                        tabs =
+                            [ "build", "all", "bases", "share" ]
+                    in
+                    Expect.equal
+                        [ "all", "build", "share", "all" ]
+                        [ BuilderPad.cycleTab tabs "build" 1
+                        , BuilderPad.cycleTab tabs "share" 1
+                        , BuilderPad.cycleTab tabs "build" -1
+                        , BuilderPad.cycleTab tabs "missing" 1
+                        ]
+            , test "empty tab list returns current unchanged" <|
+                \_ ->
+                    BuilderPad.cycleTab [] "build" 1
+                        |> Expect.equal "build"
+            ]
+        , describe "direction mappings"
+            [ test "yChordTurn maps all four directions" <|
+                \_ ->
+                    List.map BuilderPad.yChordTurn [ RepeatLeft, RepeatRight, RepeatUp, RepeatDown ]
+                        |> Expect.equal
+                            [ StudioShortcuts.TurnLeft
+                            , StudioShortcuts.TurnRight
+                            , StudioShortcuts.TipForward
+                            , StudioShortcuts.TipBackward
+                            ]
+            , test "directionToNudge maps all four directions" <|
+                \_ ->
+                    List.map BuilderPad.directionToNudge [ RepeatLeft, RepeatRight, RepeatUp, RepeatDown ]
+                        |> Expect.equal
+                            [ StudioShortcuts.Left
+                            , StudioShortcuts.Right
+                            , StudioShortcuts.Away
+                            , StudioShortcuts.Toward
+                            ]
             ]
         ]

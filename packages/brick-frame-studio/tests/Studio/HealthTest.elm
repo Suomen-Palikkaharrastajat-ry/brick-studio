@@ -34,6 +34,7 @@ suite =
         , glueTests
         , planTests
         , coreTests
+        , restudDeltaTests
         , ghostTests
         , boxAgreementTests
         ]
@@ -967,6 +968,72 @@ coreWith text =
             Core.init config
     in
     model
+
+
+restudDeltaTests : Test
+restudDeltaTests =
+    describe "Health.restudDelta"
+        [ test "returns X/Z delta for an off-grid stud-ruled part in the main frame" <|
+            \_ ->
+                let
+                    -- 3005.dat (1x1) has stud offset (10, 10), so (5, 7) snaps to (10, 10).
+                    doc =
+                        lines [ brick "3005.dat" 5 -24 7 ]
+                in
+                Health.restudDelta (\_ -> Nothing) Nothing (Document.mainPlacements doc) doc [ 0 ]
+                    |> Expect.equal (Just (Vec3.vec3 5 0 3))
+        , test "returns Nothing when the selected part is already on the lattice" <|
+            \_ ->
+                let
+                    doc =
+                        lines [ brick "3005.dat" 10 -24 -30 ]
+                in
+                Health.restudDelta (\_ -> Nothing) Nothing (Document.mainPlacements doc) doc [ 0 ]
+                    |> Expect.equal Nothing
+        , test "returns Nothing when a selected Technic brick is joined to an unselected pin" <|
+            \_ ->
+                let
+                    doc =
+                        lines [ brick "3700.dat" 5 -24 0, brick "2780.dat" 5 -14 0 ]
+                in
+                Health.restudDelta (\_ -> Nothing) Nothing (Document.mainPlacements doc) doc [ 0 ]
+                    |> Expect.equal Nothing
+        , test "maps a world-space lattice snap back into a rotated submodel frame" <|
+            \_ ->
+                let
+                    -- 3001.dat (2x4) has stud offset (0, 0). 90° about Y maps local
+                    -- (x, 0, z) -> world (z, 0, -x), so local (5, -24, 0) sits at
+                    -- world (0, -24, -5). World snap is (0, 0, 5), which maps back
+                    -- to local (-5, 0, 0).
+                    accum =
+                        Mat4.makeRotate (pi / 2) (Vec3.vec3 0 1 0)
+
+                    doc =
+                        lines [ brick "3001.dat" 5 -24 0 ]
+                in
+                case Health.restudDelta (\_ -> Nothing) (Just accum) (Document.mainPlacements doc) doc [ 0 ] of
+                    Just delta ->
+                        Expect.all
+                            [ \_ -> Expect.within (Expect.Absolute 1.0e-4) -5 (Vec3.getX delta)
+                            , \_ -> Expect.within (Expect.Absolute 1.0e-4) 0 (Vec3.getY delta)
+                            , \_ -> Expect.within (Expect.Absolute 1.0e-4) 0 (Vec3.getZ delta)
+                            ]
+                            ()
+
+                    Nothing ->
+                        Expect.fail "expected a restud delta for rotated submodel"
+        , test "returns Nothing when the enclosing submodel transform is singular" <|
+            \_ ->
+                let
+                    singular =
+                        Mat4.makeScale3 0 1 1
+
+                    doc =
+                        lines [ brick "3001.dat" 5 -24 0 ]
+                in
+                Health.restudDelta (\_ -> Nothing) (Just singular) (Document.mainPlacements doc) doc [ 0 ]
+                    |> Expect.equal Nothing
+        ]
 
 
 {-| The document with one fix applied to its placement, for "no overlap left" checks.

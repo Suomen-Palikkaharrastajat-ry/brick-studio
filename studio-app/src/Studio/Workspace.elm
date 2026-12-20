@@ -4674,13 +4674,8 @@ turnCommand model ids turned =
 
 
 {-| The move that puts the first stud-ruled part of `ids` back on the stud lattice
-in `document`, applied to the whole selection so a group moves rigidly (the same
-rule as `Studio.Core`'s `restudDelta`). It is worked out in world space and
-expressed in the active submodel's frame. Nothing in fine mode or at move step 1
-(free placement), when no id is stud-ruled (`Connectivity.isStudRuled`: studs
-or anti-studs, upright) or already on the lattice, and when a part of `ids` is
-Technic-joined to a part outside them (`Health.isTechnicJoined`: a pin or axle
-holds it there).
+in `document`, applied to the whole selection so a group moves rigidly (delegates
+to `Health.restudDelta`). Nothing in fine mode or at move step 1 (free placement).
 -}
 latticeMovesFor : Model -> Document -> List Int -> List Command
 latticeMovesFor model document ids =
@@ -4689,13 +4684,13 @@ latticeMovesFor model document ids =
 
     else
         let
-            accum =
+            maybeAccum =
                 case List.reverse model.context.path of
                     head :: _ ->
-                        head.accumulatedTransform
+                        Just head.accumulatedTransform
 
                     [] ->
-                        Mat4.identity
+                        Nothing
 
             resolveLines name =
                 case Dict.get name model.viewport.partCache of
@@ -4707,72 +4702,12 @@ latticeMovesFor model document ids =
 
             placements =
                 Document.placementsOf model.context.activeSubmodel document
-
-            conns =
-                Connectivity.connectivityTable resolveLines (List.map .part placements)
-
-            withConn p =
-                ( p, Connectivity.connectivityIn conns resolveLines p.part )
-
-            selected =
-                ids
-                    |> List.filterMap (\id -> Document.getPlacement id document)
-                    |> List.map withConn
-
-            others =
-                placements
-                    |> List.filter (\p -> not (List.member p.id ids))
-                    |> List.map withConn
-
-            -- Joints are judged in the submodel's own frame, where all of
-            -- them sit; only the lattice needs world space.
-            technicHeld =
-                List.any
-                    (\( p, conn ) ->
-                        List.any (\( o, oConn ) -> Health.isTechnicJoined ( conn, p.matrix ) ( oConn, o.matrix )) others
-                    )
-                    selected
-
-            studded =
-                if technicHeld then
-                    Nothing
-
-                else
-                    selected
-                        |> List.filter (\( p, conn ) -> Connectivity.isStudRuled conn (Mat4.mul accum p.matrix))
-                        |> List.head
-                        |> Maybe.map (\( p, conn ) -> ( conn, p ))
         in
-        case ( studded, Mat4.inverse accum ) of
-            ( Just ( conn, p ), Just inv ) ->
-                let
-                    worldMatrix =
-                        Mat4.mul accum p.matrix
+        case Health.restudDelta resolveLines maybeAccum placements document ids of
+            Just delta ->
+                [ Translate ids delta ]
 
-                    origin =
-                        Transform.position worldMatrix
-
-                    offset =
-                        Connectivity.studOffset conn worldMatrix
-
-                    dx =
-                        DragPlane.snapTo offset.x studPitch (Vec3.getX origin) - Vec3.getX origin
-
-                    dz =
-                        DragPlane.snapTo offset.z studPitch (Vec3.getZ origin) - Vec3.getZ origin
-                in
-                if abs dx < 1.0e-4 && abs dz < 1.0e-4 then
-                    []
-
-                else
-                    [ Translate ids
-                        (Vec3.sub
-                            (Mat4.transform inv (Vec3.add origin (vec3 dx 0 dz)))
-                            (Mat4.transform inv origin)
-                        )
-                    ]
-
-            _ ->
+            Nothing ->
                 []
 
 
