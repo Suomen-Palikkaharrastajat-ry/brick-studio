@@ -138,4 +138,13 @@ suite =
                 in
                 caps
                     |> Query.count (Expect.equal 10)
+        , test "½ is plain text rather than a key cap" <|
+            \_ ->
+                ShortcutHelp.view
+                    { rows = [ ( "Build", [ ( "Ring: Stud, ½ stud, Bit", "Move step" ) ] ) ]
+                    , onClose = Close
+                    }
+                    |> Query.fromHtml
+                    |> Query.findAll [ Selector.tag "kbd" ]
+                    |> Query.count (Expect.equal 0)
         ]

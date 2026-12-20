@@ -422,7 +422,7 @@ isKeyToken token =
 
 plainPunctuation : List String
 plainPunctuation =
-    [ "+", "·", "–", "—", "…" ]
+    [ "+", "·", "–", "—", "…", "½" ]
 
 
 {-| Key names that are longer than the short-token rule allows, or that would

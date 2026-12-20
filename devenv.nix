@@ -25,15 +25,13 @@ let
     {
       languages.elm.enable = true;
 
-      languages.haskell.enable = true;
-      languages.haskell.package = pkgs.haskell.packages.ghc96.ghc;
-
       env.NODE_PATH = "${npmTools}/lib/node_modules";
       env.GENERATOR_NIX = "${generatorCommand}/bin/generator-nix";
 
       packages = [
         generatorCommand
         npmTools
+        hpkgs.ghc
         pkgs.cabal-install
         pkgs.nodejs_22
         pkgs.elmPackages.elm-review
@@ -62,13 +60,13 @@ let
         pkgs.treefmt
         pkgs.elmPackages.elm-review
         pkgs.elmPackages.elm-json
+        pkgs.haskell.packages.ghc96.ghc
+        pkgs.cabal-install
         pkgs.haskell.packages.ghc96.hlint
         pkgs.haskell.packages.ghc96.fourmolu
         npmTools
       ];
 
-      languages.haskell.enable = true;
-      languages.haskell.package = pkgs.haskell.packages.ghc96.ghc;
       languages.elm.enable = true;
 
       dotenv.enable = true;

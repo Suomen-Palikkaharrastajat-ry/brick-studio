@@ -4,6 +4,7 @@ module Game.QrShare exposing
     , ScanRejection(..)
     , maxQrLength
     , parseScanned
+    , parseScannedForPlay
     , qrCode
     , shareUrl
     )
@@ -185,7 +186,7 @@ fromFragment fragment =
         build =
             List.filter (\seg -> not (String.startsWith "map=" (String.toLower seg))) segments
     in
-    if List.any (\seg -> String.startsWith "/play/" seg || String.startsWith "/watch/" seg || String.startsWith "/grid/" seg) lowerSegments then
+    if List.any (\seg -> String.startsWith "/play/" seg || String.startsWith "/watch/" seg || String.startsWith "/grid/" seg || String.startsWith "/game/" seg) lowerSegments then
         Err PlayLink
 
     else if List.any (\seg -> String.startsWith "room=" seg || String.startsWith "join=" seg) lowerSegments then
@@ -202,6 +203,90 @@ fromFragment fragment =
 
                 else
                     Err NotABuildLink
+
+
+{-| Extract a build link for Brick Play from a scanned QR code. Unlike
+`parseScanned` (used by the games), Brick Play accepts build links from any
+host (including `rakenna.*`, `studio.*`, `pienajot.*`, `ohoi.*`, `kaupunki.*`)
+as well as `#/play/:room/b/...` starter payloads, while still rejecting live
+viewer (`/watch/`), host grid (`/grid/`), competition (`/game/`), room invites
+(`room=` / `join=`), and unrelated text.
+-}
+parseScannedForPlay : String -> Result ScanRejection String
+parseScannedForPlay raw =
+    let
+        trimmed : String
+        trimmed =
+            String.trim raw
+
+        fragment : String
+        fragment =
+            case String.indexes "#" trimmed of
+                i :: _ ->
+                    String.dropLeft (i + 1) trimmed
+
+                [] ->
+                    trimmed
+
+        segments : List String
+        segments =
+            String.split "&" fragment |> List.map String.trim
+
+        lowerSegments : List String
+        lowerSegments =
+            List.map String.toLower segments
+
+        build : List String
+        build =
+            List.filter (\seg -> not (String.startsWith "map=" (String.toLower seg))) segments
+    in
+    if List.any (\seg -> String.startsWith "/watch/" seg || String.startsWith "/grid/" seg || String.startsWith "/game/" seg) lowerSegments then
+        Err PlayLink
+
+    else if List.any (\seg -> String.startsWith "room=" seg || String.startsWith "join=" seg) lowerSegments then
+        Err RoomLink
+
+    else
+        case List.filterMap extractPlayBinary build of
+            binary :: _ ->
+                Ok ("#b/" ++ binary)
+
+            [] ->
+                if List.any (\seg -> String.startsWith "model=" seg && String.length seg > 6) build then
+                    Ok ("#" ++ String.join "&" build)
+
+                else
+                    Err NotABuildLink
+
+
+extractPlayBinary : String -> Maybe String
+extractPlayBinary seg =
+    if String.startsWith "b/" seg then
+        let
+            b64 : String
+            b64 =
+                String.dropLeft 2 seg
+        in
+        if isBase64Url b64 then
+            Just b64
+
+        else
+            Nothing
+
+    else if String.startsWith "/play/" (String.toLower seg) then
+        case String.split "/" seg of
+            _ :: _ :: _ :: "b" :: b64 :: _ ->
+                if isBase64Url b64 then
+                    Just b64
+
+                else
+                    Nothing
+
+            _ ->
+                Nothing
+
+    else
+        Nothing
 
 
 isBase64Url : String -> Bool

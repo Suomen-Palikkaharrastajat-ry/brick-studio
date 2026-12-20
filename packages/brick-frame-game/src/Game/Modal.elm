@@ -1,6 +1,11 @@
 module Game.Modal exposing
-    ( ModalConfig
+    ( LoadBuildControlsConfig
+    , LoadBuildDialogConfig
+    , LoadBuildLayout(..)
+    , ModalConfig
     , ShareDialogConfig
+    , loadBuildControls
+    , loadBuildDialog
     , modalFrame
     , modalKeyDecoder
     , shareDialog
@@ -367,3 +372,320 @@ shareQrView cfg =
                 , Attr.style "color" "#fbbf24"
                 ]
                 [ text (cfg.tooLarge length QrShare.maxQrLength) ]
+
+
+{-| Visual layout for `loadBuildControls`.
+-}
+type LoadBuildLayout
+    = CompactBar
+    | StackedPanel
+
+
+{-| Configuration for `loadBuildControls`, shared by `brick-racer`,
+`brick-sails`, `brick-city`, and `brick-play`.
+-}
+type alias LoadBuildControlsConfig msg =
+    { layout : LoadBuildLayout
+    , pasteText : String
+    , pasteError : Maybe String
+    , placeholder : String
+    , inputLabel : String
+    , submitLabel : String
+    , pasteClipboardLabel : String
+    , scanQrLabel : String
+    , uploadFile : Maybe { label : String, onUpload : msg }
+    , copyLink : Maybe { label : String, onCopy : msg }
+    , hint : Maybe String
+    , onPasteTextChanged : String -> msg
+    , onSubmitPaste : msg
+    , onPasteFromClipboard : msg
+    , onOpenQrScanner : msg
+    }
+
+
+{-| Configuration for `loadBuildDialog` (`modalFrame` wrapping `loadBuildControls`).
+-}
+type alias LoadBuildDialogConfig msg =
+    { id : String
+    , title : String
+    , closeLabel : String
+    , onClose : msg
+    , controls : LoadBuildControlsConfig msg
+    }
+
+
+{-| Shared build-loading controls: link/LDraw paste input, Load button,
+clipboard paste, QR camera scanner, and optional file upload / copy link.
+-}
+loadBuildControls : LoadBuildControlsConfig msg -> Html msg
+loadBuildControls cfg =
+    case cfg.layout of
+        CompactBar ->
+            viewCompactLoadBar cfg
+
+        StackedPanel ->
+            viewStackedLoadPanel cfg
+
+
+{-| Shared modal dialog wrapping `loadBuildControls`.
+-}
+loadBuildDialog : LoadBuildDialogConfig msg -> Html msg
+loadBuildDialog cfg =
+    modalFrame
+        { id = cfg.id
+        , testId = "load-build-dialog"
+        , title = cfg.title
+        , closeLabel = cfg.closeLabel
+        , onClose = cfg.onClose
+        }
+        [ loadBuildControls cfg.controls ]
+
+
+viewCompactLoadBar : LoadBuildControlsConfig msg -> Html msg
+viewCompactLoadBar cfg =
+    let
+        hasError : Bool
+        hasError =
+            cfg.pasteError /= Nothing
+
+        iconButton testId label msg icon =
+            button
+                [ Attr.type_ "button"
+                , Attr.attribute "data-testid" testId
+                , Attr.attribute "aria-label" label
+                , Attr.title label
+                , onClick msg
+                , Attr.style "width" "40px"
+                , Attr.style "height" "40px"
+                , Attr.style "min-width" "40px"
+                , Attr.style "min-height" "40px"
+                , Attr.style "flex-shrink" "0"
+                , Attr.style "display" "flex"
+                , Attr.style "align-items" "center"
+                , Attr.style "justify-content" "center"
+                , Attr.style "border-radius" "8px"
+                , Attr.style "background" "rgba(15, 23, 42, 0.85)"
+                , Attr.style "color" legoWhite
+                , Attr.style "border" "1px solid rgba(148, 163, 184, 0.35)"
+                , Attr.style "cursor" "pointer"
+                , Attr.style "touch-action" "manipulation"
+                ]
+                [ icon |> FeatherIcons.withSize 18 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ] ]
+    in
+    div
+        [ Attr.style "display" "flex"
+        , Attr.style "flex-direction" "column"
+        , Attr.style "gap" "4px"
+        , Attr.style "min-width" "0"
+        , Attr.style "flex" "1"
+        ]
+        [ div
+            [ Attr.style "display" "flex"
+            , Attr.style "align-items" "center"
+            , Attr.style "gap" "6px"
+            , Attr.style "min-width" "0"
+            ]
+            [ textarea
+                [ Attr.attribute "data-testid" "paste-input"
+                , Attr.attribute "aria-label" cfg.inputLabel
+                , Attr.attribute "aria-invalid"
+                    (if hasError then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                , Attr.attribute "spellcheck" "false"
+                , Attr.rows 1
+                , Attr.placeholder cfg.placeholder
+                , Attr.value cfg.pasteText
+                , Html.Events.onInput cfg.onPasteTextChanged
+                , Attr.style "flex" "1"
+                , Attr.style "min-width" "0"
+                , Attr.style "height" "40px"
+                , Attr.style "box-sizing" "border-box"
+                , Attr.style "padding" "8px 10px"
+                , Attr.style "border-radius" "8px"
+                , Attr.style "background" "rgba(15, 23, 42, 0.85)"
+                , Attr.style "border"
+                    (if hasError then
+                        "1px solid rgba(251, 113, 133, 0.8)"
+
+                     else
+                        "1px solid rgba(148, 163, 184, 0.35)"
+                    )
+                , Attr.style "color" legoWhite
+                , Attr.style "font-family" "monospace"
+                , Attr.style "font-size" "16px"
+                , Attr.style "line-height" "1.35"
+                , Attr.style "resize" "none"
+                , Attr.style "user-select" "text"
+                , Attr.style "-webkit-user-select" "text"
+                ]
+                []
+            , button
+                [ Attr.type_ "button"
+                , Attr.attribute "data-testid" "paste-submit"
+                , onClick cfg.onSubmitPaste
+                , Attr.style "height" "40px"
+                , Attr.style "padding" "0 12px"
+                , Attr.style "flex-shrink" "0"
+                , Attr.style "border-radius" "8px"
+                , Attr.style "border" "none"
+                , Attr.style "background" legoYellow
+                , Attr.style "color" "#05131d"
+                , Attr.style "font-weight" "800"
+                , Attr.style "font-size" "12px"
+                , Attr.style "cursor" "pointer"
+                , Attr.style "touch-action" "manipulation"
+                ]
+                [ text cfg.submitLabel ]
+            , iconButton "paste-clipboard" cfg.pasteClipboardLabel cfg.onPasteFromClipboard FeatherIcons.clipboard
+            , iconButton "scan-qr" cfg.scanQrLabel cfg.onOpenQrScanner FeatherIcons.camera
+            ]
+        , case cfg.pasteError of
+            Just err ->
+                div
+                    [ Attr.attribute "data-testid" "paste-error"
+                    , Attr.attribute "role" "alert"
+                    , Attr.style "font-size" "12px"
+                    , Attr.style "color" "#fda4af"
+                    , Attr.style "font-weight" "600"
+                    ]
+                    [ text err ]
+
+            Nothing ->
+                text ""
+        ]
+
+
+viewStackedLoadPanel : LoadBuildControlsConfig msg -> Html msg
+viewStackedLoadPanel cfg =
+    let
+        hasError : Bool
+        hasError =
+            cfg.pasteError /= Nothing
+
+        actionBtn testId label msg icon =
+            button
+                (Attr.attribute "data-testid" testId
+                    :: Attr.attribute "aria-label" label
+                    :: Attr.title label
+                    :: onClick msg
+                    :: Attr.style "display" "inline-flex"
+                    :: Attr.style "align-items" "center"
+                    :: Attr.style "gap" "6px"
+                    :: secondaryButtonStyle
+                )
+                [ icon |> FeatherIcons.withSize 16 |> FeatherIcons.toHtml [ Attr.attribute "aria-hidden" "true" ]
+                , span [] [ text label ]
+                ]
+    in
+    div
+        [ Attr.style "display" "flex"
+        , Attr.style "flex-direction" "column"
+        , Attr.style "gap" "10px"
+        , Attr.style "width" "100%"
+        , Attr.style "min-width" "0"
+        ]
+        [ case cfg.hint of
+            Just hintText ->
+                div
+                    [ Attr.style "font-size" "12px"
+                    , Attr.style "color" "#cbd5e1"
+                    , Attr.style "line-height" "1.45"
+                    ]
+                    [ text hintText ]
+
+            Nothing ->
+                text ""
+        , div
+            [ Attr.style "display" "flex"
+            , Attr.style "flex-wrap" "wrap"
+            , Attr.style "gap" "8px"
+            ]
+            ([ actionBtn "paste-clipboard" cfg.pasteClipboardLabel cfg.onPasteFromClipboard FeatherIcons.clipboard
+             , actionBtn "scan-qr" cfg.scanQrLabel cfg.onOpenQrScanner FeatherIcons.camera
+             ]
+                ++ (case cfg.uploadFile of
+                        Just upload ->
+                            [ actionBtn "upload-ldraw" upload.label upload.onUpload FeatherIcons.upload ]
+
+                        Nothing ->
+                            []
+                   )
+                ++ (case cfg.copyLink of
+                        Just copy ->
+                            [ actionBtn "copy-build-link" copy.label copy.onCopy FeatherIcons.copy ]
+
+                        Nothing ->
+                            []
+                   )
+            )
+        , textarea
+            [ Attr.attribute "data-testid" "paste-input"
+            , Attr.attribute "aria-label" cfg.inputLabel
+            , Attr.attribute "aria-invalid"
+                (if hasError then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , Attr.attribute "spellcheck" "false"
+            , Attr.rows 3
+            , Attr.placeholder cfg.placeholder
+            , Attr.value cfg.pasteText
+            , Html.Events.onInput cfg.onPasteTextChanged
+            , Attr.style "width" "100%"
+            , Attr.style "box-sizing" "border-box"
+            , Attr.style "padding" "10px"
+            , Attr.style "border-radius" "8px"
+            , Attr.style "background" "rgba(15, 23, 42, 0.85)"
+            , Attr.style "border"
+                (if hasError then
+                    "1px solid rgba(251, 113, 133, 0.8)"
+
+                 else
+                    "1px solid rgba(148, 163, 184, 0.35)"
+                )
+            , Attr.style "color" legoWhite
+            , Attr.style "font-family" "monospace"
+            , Attr.style "font-size" "16px"
+            , Attr.style "line-height" "1.4"
+            , Attr.style "resize" "vertical"
+            , Attr.style "user-select" "text"
+            , Attr.style "-webkit-user-select" "text"
+            ]
+            []
+        , case cfg.pasteError of
+            Just err ->
+                div
+                    [ Attr.attribute "data-testid" "paste-error"
+                    , Attr.attribute "role" "alert"
+                    , Attr.style "font-size" "12px"
+                    , Attr.style "color" "#fda4af"
+                    , Attr.style "font-weight" "600"
+                    ]
+                    [ text err ]
+
+            Nothing ->
+                text ""
+        , button
+            [ Attr.type_ "button"
+            , Attr.attribute "data-testid" "paste-submit"
+            , onClick cfg.onSubmitPaste
+            , Attr.style "align-self" "flex-start"
+            , Attr.style "min-height" "44px"
+            , Attr.style "padding" "10px 20px"
+            , Attr.style "border-radius" "9999px"
+            , Attr.style "border" "none"
+            , Attr.style "background" legoYellow
+            , Attr.style "color" "#05131d"
+            , Attr.style "font-weight" "800"
+            , Attr.style "font-size" "13px"
+            , Attr.style "cursor" "pointer"
+            , Attr.style "touch-action" "manipulation"
+            ]
+            [ text cfg.submitLabel ]
+        ]

@@ -1,10 +1,13 @@
 port module Game.Ports exposing
     ( binaryHashDecoded
     , calibrateTilt
+    , clipboardRead
+    , clipboardReadFailed
     , closeQrScanner
     , copyShareUrl
     , createMultiplayerRoom
     , decodeBinaryHash
+    , downloadStudioIo
     , fileContentReceived
     , fileLoadError
     , fullscreenChanged
@@ -25,6 +28,7 @@ port module Game.Ports exposing
     , qualityModeLoaded
     , qualityStepDown
     , qualityTierChanged
+    , readClipboard
     , requestFileUpload
     , requestGeometryFlatten
     , requestTiltPermission
@@ -100,6 +104,26 @@ port setUrlHash : String -> Cmd msg
 {-| Copy the full shareable game URL (or a `#...` hash on this page) to the clipboard.
 -}
 port copyShareUrl : String -> Cmd msg
+
+
+{-| Ask JS (`builder-share.js`) to read plain text from the system clipboard.
+-}
+port readClipboard : () -> Cmd msg
+
+
+{-| Plain text read from the system clipboard via `builder-share.js`.
+-}
+port clipboardRead : (String -> msg) -> Sub msg
+
+
+{-| Clipboard read failure reason (`"unsupported"`, `"denied"`, or `"failed"`).
+-}
+port clipboardReadFailed : (String -> msg) -> Sub msg
+
+
+{-| Ask JS (`builder-share.js`) to download a BrickLink Studio `.io` archive.
+-}
+port downloadStudioIo : { filename : String, ldrText : String } -> Cmd msg
 
 
 {-| Ask JS to inflate a `#b/<base64url>` string pasted into the in-app input.

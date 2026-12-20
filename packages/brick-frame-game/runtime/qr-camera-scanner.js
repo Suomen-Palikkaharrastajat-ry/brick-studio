@@ -277,7 +277,8 @@ export function createQrCameraScanner(ports, options = {}) {
 
   function handleSuccess(scannedRaw) {
     if (!scanning) return
-    const hash = extractHash(scannedRaw)
+    const trimmed = scannedRaw ? String(scannedRaw).trim() : ''
+    const hash = extractHash(trimmed)
     if (!hash) {
       console.warn('QR scanned but no model hash detected:', scannedRaw)
       return
@@ -295,7 +296,9 @@ export function createQrCameraScanner(ports, options = {}) {
     setTimeout(() => {
       stopScanner()
       if (ports?.qrCodeScanned) {
-        ports.qrCodeScanned.send(hash)
+        // Send the full scanned string so Elm's host-aware QR checks can
+        // reject foreign game links even for `#b/...` URLs.
+        ports.qrCodeScanned.send(trimmed)
       }
       if (typeof options.onScanned === 'function') {
         options.onScanned(hash)
