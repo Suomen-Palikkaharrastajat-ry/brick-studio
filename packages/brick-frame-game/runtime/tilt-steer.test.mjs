@@ -2,7 +2,14 @@
 // curve and how a saved choice and the phone default combine.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultTiltOn, getScreenPitchDegrees, resolveMode, steerFromAngle } from './tilt-steer.js'
+import {
+  defaultTiltOn,
+  getScreenPitchDegrees,
+  getScreenTiltDegrees,
+  resolveMode,
+  setupTiltSteer,
+  steerFromAngle,
+} from './tilt-steer.js'
 
 test('angles inside the dead zone steer straight ahead', () => {
   assert.equal(steerFromAngle(10, 10), 0)
@@ -89,5 +96,210 @@ test('getScreenPitchDegrees matches beta in portrait and gamma in landscape', ()
     assert.ok(Math.abs(getScreenPitchDegrees(0, 55) - 55) < 1e-6)
     assert.ok(Math.abs(getScreenPitchDegrees(0, 35) - 35) < 1e-6)
     assert.ok(Math.abs(getScreenPitchDegrees(0, 75) - 75) < 1e-6)
+  })
+})
+
+function withMockTiltEnv({ coarse = true, saved = null, angle = 0 } = {}, fn) {
+  const prevWindow = globalThis.window
+  const prevDocument = globalThis.document
+  const prevNavigator = globalThis.navigator
+  const winListeners = new Map()
+  const screenListeners = new Map()
+  const docListeners = new Map()
+  const store = new Map()
+  if (saved !== null) store.set('racer.steerMode', saved)
+
+  const addTo = (map) => (type, handler) => {
+    if (!map.has(type)) map.set(type, [])
+    map.get(type).push(handler)
+  }
+
+  const isLandscape = angle === 90 || angle === 270
+  const screenOrientation = {
+    angle,
+    addEventListener: addTo(screenListeners),
+  }
+  const mockWin = {
+    innerWidth: isLandscape ? 844 : 390,
+    innerHeight: isLandscape ? 390 : 844,
+    DeviceOrientationEvent: function DeviceOrientationEvent() {},
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, v),
+    },
+    matchMedia: (q) => ({
+      matches:
+        (q === '(pointer: coarse)' && coarse) ||
+        (q === '(orientation: landscape)' && isLandscape),
+    }),
+    screen: { orientation: screenOrientation },
+    addEventListener: addTo(winListeners),
+  }
+  const mockDoc = {
+    addEventListener: addTo(docListeners),
+  }
+
+  globalThis.window = mockWin
+  globalThis.document = mockDoc
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { maxTouchPoints: coarse ? 5 : 0 },
+    configurable: true,
+  })
+
+  try {
+    return fn({
+      win: mockWin,
+      emitWin: (type, event = {}) => {
+        for (const h of winListeners.get(type) ?? []) h(event)
+      },
+      emitScreenChange: () => {
+        for (const h of screenListeners.get('change') ?? []) h()
+      },
+    })
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+    if (prevDocument === undefined) delete globalThis.document
+    else globalThis.document = prevDocument
+    if (prevNavigator === undefined) delete globalThis.navigator
+    else {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNavigator,
+        configurable: true,
+      })
+    }
+  }
+}
+
+function makeMockPorts() {
+  const orientationSent = []
+  const steerSent = []
+  const statusSent = []
+  let calibrateCb = null
+  const ports = {
+    tiltOrientationReceived: { send: (v) => orientationSent.push(v) },
+    tiltSteer: { send: (v) => steerSent.push(v) },
+    tiltStatus: { send: (v) => statusSent.push(v) },
+    calibrateTilt: {
+      subscribe: (cb) => {
+        calibrateCb = cb
+      },
+    },
+  }
+  return { ports, orientationSent, steerSent, statusSent, calibrate: () => calibrateCb?.() }
+}
+
+test('setupTiltSteer does not emit orientation when emitOrientation is false or omitted', () => {
+  withMockTiltEnv({ coarse: true }, ({ emitWin }) => {
+    const { ports, orientationSent, steerSent } = makeMockPorts()
+    setupTiltSteer(ports, { storageKey: 'racer.steerMode', forceOnPhones: true })
+    emitWin('deviceorientation', { beta: 55, gamma: 10 })
+    emitWin('deviceorientation', { beta: 75, gamma: 20 })
+    assert.ok(steerSent.length >= 1)
+    assert.deepEqual(orientationSent, [])
+  })
+})
+
+test('setupTiltSteer does not emit orientation when tilt is disabled', () => {
+  withMockTiltEnv({ coarse: true, saved: 'touch' }, ({ emitWin }) => {
+    const { ports, orientationSent } = makeMockPorts()
+    setupTiltSteer(ports, { storageKey: 'racer.steerMode', emitOrientation: true })
+    emitWin('deviceorientation', { beta: 55, gamma: 10 })
+    assert.deepEqual(orientationSent, [])
+  })
+})
+
+test('setupTiltSteer emits screen-relative orientation with 0.5° deadband and resets on calibrateTilt and orientationchange', () => {
+  withMockTiltEnv({ coarse: true, angle: 0 }, ({ emitWin, emitScreenChange }) => {
+    const { ports, orientationSent, calibrate } = makeMockPorts()
+    setupTiltSteer(ports, {
+      storageKey: 'racer.steerMode',
+      forceOnPhones: true,
+      emitOrientation: true,
+    })
+
+    // First sample always sends
+    emitWin('deviceorientation', { beta: 55, gamma: 10 })
+    assert.equal(orientationSent.length, 1)
+    assert.deepEqual(orientationSent[0], {
+      available: true,
+      gamma: getScreenTiltDegrees(55, 10),
+      beta: getScreenPitchDegrees(55, 10),
+    })
+
+    // Sub-0.5° jitter on both axes is suppressed
+    emitWin('deviceorientation', { beta: 55.2, gamma: 10.2 })
+    emitWin('deviceorientation', { beta: 54.8, gamma: 9.8 })
+    assert.equal(orientationSent.length, 1)
+
+    // >= 0.5° pitch change sends
+    emitWin('deviceorientation', { beta: 56, gamma: 10 })
+    assert.equal(orientationSent.length, 2)
+    assert.deepEqual(orientationSent[1], {
+      available: true,
+      gamma: getScreenTiltDegrees(56, 10),
+      beta: getScreenPitchDegrees(56, 10),
+    })
+
+    // >= 0.5° roll change sends
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 3)
+
+    // Identical sample is suppressed until calibrateTilt resets deadband
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 3)
+    calibrate()
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 4)
+
+    // orientationchange resets deadband
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 4)
+    emitWin('orientationchange')
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 5)
+
+    // screen.orientation change resets deadband
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 5)
+    emitScreenChange()
+    emitWin('deviceorientation', { beta: 56, gamma: 12 })
+    assert.equal(orientationSent.length, 6)
+  })
+})
+
+test('emitted pitch matches Racer.TiltPitch sign convention (backward tilt increases beta -> negative neutral - beta)', () => {
+  // Portrait: tipping top of phone towards user raises beta (55 -> 75)
+  withMockTiltEnv({ coarse: true, angle: 0 }, ({ emitWin }) => {
+    const { ports, orientationSent } = makeMockPorts()
+    setupTiltSteer(ports, {
+      storageKey: 'racer.steerMode',
+      forceOnPhones: true,
+      emitOrientation: true,
+    })
+
+    emitWin('deviceorientation', { beta: 55, gamma: 0 })
+    emitWin('deviceorientation', { beta: 75, gamma: 0 })
+    const neutral = orientationSent[0].beta
+    const tiltedBack = orientationSent[1].beta
+    assert.ok(tiltedBack > neutral, `expected backward tilt beta ${tiltedBack} > neutral ${neutral}`)
+    assert.ok(neutral - tiltedBack < -14, 'expected neutral - beta < -14 for Racer.TiltPitch.Backward')
+  })
+
+  // Landscape-primary (angle 90): tipping top of phone towards user moves gamma from -55 to -75
+  withMockTiltEnv({ coarse: true, angle: 90 }, ({ emitWin }) => {
+    const { ports, orientationSent } = makeMockPorts()
+    setupTiltSteer(ports, {
+      storageKey: 'racer.steerMode',
+      forceOnPhones: true,
+      emitOrientation: true,
+    })
+
+    emitWin('deviceorientation', { beta: 0, gamma: -55 })
+    emitWin('deviceorientation', { beta: 0, gamma: -75 })
+    const neutral = orientationSent[0].beta
+    const tiltedBack = orientationSent[1].beta
+    assert.ok(tiltedBack > neutral, `expected backward tilt beta ${tiltedBack} > neutral ${neutral}`)
+    assert.ok(neutral - tiltedBack < -14, 'expected neutral - beta < -14 for Racer.TiltPitch.Backward')
   })
 })

@@ -19,11 +19,19 @@
 // - If permission is denied or no sensor exists, tilt quietly switches off
 //   and the on-screen buttons keep working.
 //
+// - `emitOrientation`: when true, also send `{ available: true, gamma, beta }`
+//   (screen-relative roll and pitch in degrees, with a 0.5° deadband matching
+//   `game-runtime.js`) through `tiltOrientationReceived` while tilt is on.
+//   Defaults to false so games that already stream orientation via
+//   `requestTiltPermission` / `game-runtime.js` do not receive duplicates.
+//
 // The Elm side of this contract is `Game.Ports.calibrateTilt`,
-// `Game.Ports.tiltSteer` and `Game.Ports.tiltStatus`.
+// `Game.Ports.tiltSteer`, `Game.Ports.tiltStatus`, and (when
+// `emitOrientation` is true) `Game.Ports.tiltOrientationReceived`.
 
 const DEAD_ZONE_DEG = 3
 const FULL_LOCK_DEG = 22
+const ORIENTATION_DEADBAND_DEG = 0.5
 
 // Phones (touch-primary screens) start with tilt on; other devices start with
 // buttons. A choice saved with the toggle always wins over this default.
@@ -70,8 +78,14 @@ export function steerFromAngle(angleDeg, neutralDeg) {
  *
  * `storageKey` is the localStorage key that remembers the player's choice
  * (`'tilt'` or `'touch'`), e.g. `'sails.steerMode'`.
+ * `emitOrientation` enables forwarding `{ available: true, gamma, beta }`
+ * screen-relative angles to `ports.tiltOrientationReceived` with a 0.5°
+ * deadband while tilt is enabled.
  */
-export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}) {
+export function setupTiltSteer(
+  ports,
+  { storageKey, forceOnPhones = false, emitOrientation = false } = {},
+) {
   const hasApi = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window
   const hasTouch =
     (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
@@ -91,9 +105,30 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
   let lastAngle = null
   let neutral = null
   let lastSent = null
+  let lastSentGamma = null
+  let lastSentBeta = null
 
   function sendStatus() {
     ports?.tiltStatus?.send({ available, enabled })
+  }
+
+  function resetOrientationDeadband() {
+    lastSentGamma = null
+    lastSentBeta = null
+  }
+
+  function sendOrientation(gamma, beta) {
+    if (
+      lastSentGamma !== null &&
+      lastSentBeta !== null &&
+      Math.abs(gamma - lastSentGamma) < ORIENTATION_DEADBAND_DEG &&
+      Math.abs(beta - lastSentBeta) < ORIENTATION_DEADBAND_DEG
+    ) {
+      return
+    }
+    lastSentGamma = gamma
+    lastSentBeta = beta
+    ports?.tiltOrientationReceived?.send({ available: true, gamma, beta })
   }
 
   function send(v) {
@@ -105,10 +140,17 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
 
   function onOrientation(event) {
     if (typeof event.gamma !== 'number' && typeof event.beta !== 'number') return
-    const angle = getScreenTiltDegrees(event.beta ?? 0, event.gamma ?? 0)
+    const rawBeta = event.beta ?? 0
+    const rawGamma = event.gamma ?? 0
+    const angle = getScreenTiltDegrees(rawBeta, rawGamma)
     lastAngle = angle
     if (neutral === null) neutral = angle
-    if (enabled) send(steerFromAngle(angle, neutral))
+    if (enabled) {
+      send(steerFromAngle(angle, neutral))
+      if (emitOrientation) {
+        sendOrientation(angle, getScreenPitchDegrees(rawBeta, rawGamma))
+      }
+    }
   }
 
   function listen() {
@@ -120,6 +162,7 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
   function turnOff() {
     enabled = false
     saveMode(storageKey, false)
+    resetOrientationDeadband()
     send(0)
     sendStatus()
   }
@@ -131,6 +174,7 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
       enabled = true
       saveMode(storageKey, true)
       neutral = null
+      resetOrientationDeadband()
       listen()
       sendStatus()
       return
@@ -153,6 +197,7 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
           enabled = true
           saveMode(storageKey, true)
           neutral = null
+          resetOrientationDeadband()
           listen()
           sendStatus()
         } else {
@@ -190,11 +235,13 @@ export function setupTiltSteer(ports, { storageKey, forceOnPhones = false } = {}
   ports?.calibrateTilt?.subscribe(() => {
     neutral = lastAngle
     lastSent = null
+    resetOrientationDeadband()
     if (enabled) send(0)
   })
 
   const recalibrate = () => {
     neutral = null
+    resetOrientationDeadband()
   }
   window.addEventListener('orientationchange', recalibrate)
   window.screen?.orientation?.addEventListener?.('change', recalibrate)
