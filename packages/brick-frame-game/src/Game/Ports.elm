@@ -1,6 +1,7 @@
 port module Game.Ports exposing
     ( binaryHashDecoded
     , calibrateTilt
+    , carryBuildToClub
     , clipboardRead
     , clipboardReadFailed
     , closeQrScanner
@@ -338,3 +339,8 @@ port qualityTierChanged : String -> Cmd msg
 `"balanced"`, `"low"`) to `localStorage` via `quality-monitor.js`.
 -}
 port setQualityMode : String -> Cmd msg
+
+
+{-| Hand a finished build (`#b/...`) to a parent Brick Club host via `postMessage` (`club-bridge.js`).
+-}
+port carryBuildToClub : { game : String, hash : String, title : String } -> Cmd msg

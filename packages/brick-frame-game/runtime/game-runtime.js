@@ -1,4 +1,5 @@
 import { decodeHash, isBinaryHash } from '../../brick-frame-viewport/runtime/url-hash-codec.js'
+import { setupClubBridge } from './club-bridge.js'
 import { setupFullscreen } from './fullscreen.js'
 import { getScreenPitchDegrees, getScreenTiltDegrees } from './tilt-steer.js'
 
@@ -107,6 +108,9 @@ export function setupGameRuntime(ports, options = {}) {
 
   // 1b. Fullscreen toggle & change events
   setupFullscreen(ports)
+
+  // 1c. Brick Club parent iframe postMessage bridge
+  setupClubBridge(ports)
 
   // 2. Storage & Language
   ports?.storeLanguage?.subscribe((lang) => {
