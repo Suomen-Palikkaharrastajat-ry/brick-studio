@@ -303,3 +303,116 @@ test('emitted pitch matches Racer.TiltPitch sign convention (backward tilt incre
     assert.ok(neutral - tiltedBack < -14, 'expected neutral - beta < -14 for Racer.TiltPitch.Backward')
   })
 })
+
+test('setupTiltSteer accepts parent-relayed orientation from allowed club origin and ignores untrusted origins', () => {
+  withMockTiltEnv({ coarse: true, angle: 0 }, ({ emitWin }) => {
+    const { ports, orientationSent, steerSent } = makeMockPorts()
+    setupTiltSteer(ports, {
+      storageKey: 'racer.steerMode',
+      forceOnPhones: true,
+      emitOrientation: true,
+    })
+
+    // Untrusted origin is ignored
+    emitWin('message', {
+      origin: 'https://evil.example.com',
+      data: { type: 'brick-club:device-orientation', beta: 55, gamma: 20 },
+    })
+    assert.equal(steerSent.length, 0)
+    assert.equal(orientationSent.length, 0)
+
+    // Allowed club origin sets neutral on first sample, then steers & emits pitch
+    emitWin('message', {
+      origin: 'https://kerhotila.palikkaharrastajat.fi',
+      data: { type: 'brick-club:device-orientation', beta: 55, gamma: 0 },
+    })
+    emitWin('message', {
+      origin: 'https://kerhotila.palikkaharrastajat.fi',
+      data: { type: 'brick-club:device-orientation', beta: 75, gamma: 22 },
+    })
+
+    assert.ok(steerSent.length >= 2)
+    assert.ok(steerSent[steerSent.length - 1] > 0)
+    assert.equal(
+      steerSent[steerSent.length - 1],
+      steerFromAngle(getScreenTiltDegrees(75, 22), getScreenTiltDegrees(55, 0)),
+    )
+    assert.equal(orientationSent.length, 2)
+    assert.ok(orientationSent[1].beta > orientationSent[0].beta)
+  })
+})
+
+test('setupTiltSteer recovers via parent relay when cross-origin iframe requestPermission rejects on iOS', async () => {
+  const prevElement = globalThis.Element
+  class MockElement {
+    closest() {
+      return null
+    }
+  }
+  globalThis.Element = MockElement
+
+  try {
+    await withMockTiltEnv({ coarse: true, angle: 0 }, async ({ win, emitWin }) => {
+      win.parent = {}
+      win.DeviceOrientationEvent.requestPermission = () => Promise.reject(new Error('cross-origin iframe blocked'))
+      const docClickHandlers = []
+      globalThis.document.addEventListener = (type, handler) => {
+        if (type === 'click') docClickHandlers.push(handler)
+      }
+
+      const { ports, steerSent, statusSent } = makeMockPorts()
+      setupTiltSteer(ports, {
+        storageKey: 'racer.steerMode',
+        forceOnPhones: true,
+        emitOrientation: true,
+      })
+
+      // Simulate a tap inside the iframe before any relayed orientation arrives
+      for (const h of docClickHandlers) {
+        h({ target: new MockElement() })
+      }
+      await new Promise((r) => setTimeout(r, 10))
+      assert.equal(statusSent[statusSent.length - 1].enabled, false)
+
+      // Parent club window relays orientation after top-level iOS grant -> tilt resumes automatically
+      emitWin('message', {
+        origin: 'https://kerhotila.palikkaharrastajat.fi',
+        data: { type: 'brick-club:device-orientation', beta: 55, gamma: 0 },
+      })
+      emitWin('message', {
+        origin: 'https://kerhotila.palikkaharrastajat.fi',
+        data: { type: 'brick-club:device-orientation', beta: 55, gamma: 22 },
+      })
+
+      assert.equal(statusSent[statusSent.length - 1].enabled, true)
+      assert.ok(steerSent[steerSent.length - 1] > 0.5)
+      assert.equal(
+        steerSent[steerSent.length - 1],
+        steerFromAngle(getScreenTiltDegrees(55, 22), getScreenTiltDegrees(55, 0)),
+      )
+    })
+  } finally {
+    if (prevElement === undefined) delete globalThis.Element
+    else globalThis.Element = prevElement
+  }
+})
+
+test('setupTiltSteer prefers native deviceorientation once native events arrive', () => {
+  withMockTiltEnv({ coarse: true, angle: 0 }, ({ emitWin }) => {
+    const { ports, steerSent } = makeMockPorts()
+    setupTiltSteer(ports, {
+      storageKey: 'racer.steerMode',
+      forceOnPhones: true,
+    })
+
+    emitWin('deviceorientation', { beta: 55, gamma: 0 })
+    const countAfterNative = steerSent.length
+
+    // Relayed event after native should be ignored (no duplicate / conflicting steering)
+    emitWin('message', {
+      origin: 'https://kerhotila.palikkaharrastajat.fi',
+      data: { type: 'brick-club:device-orientation', beta: 55, gamma: 22 },
+    })
+    assert.equal(steerSent.length, countAfterNative)
+  })
+})

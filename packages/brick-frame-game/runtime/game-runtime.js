@@ -1,5 +1,5 @@
 import { decodeHash, isBinaryHash } from '../../brick-frame-viewport/runtime/url-hash-codec.js'
-import { setupClubBridge } from './club-bridge.js'
+import { extractRelayedOrientation, setupClubBridge } from './club-bridge.js'
 import { setupFullscreen } from './fullscreen.js'
 import { getScreenPitchDegrees, getScreenTiltDegrees } from './tilt-steer.js'
 
@@ -145,6 +145,9 @@ export function setupGameRuntime(ports, options = {}) {
 
   // 4. Device orientation & tilt steering
   let tiltAttached = false
+  let tiltRequested = false
+  let receivedNativeOrientation = false
+  let usingParentRelay = false
   let lastSentGamma = null
   let lastSentBeta = null
   function resetTiltDeadband() {
@@ -180,14 +183,38 @@ export function setupGameRuntime(ports, options = {}) {
     }
   }
 
+  function onNativeTilt(event) {
+    if (typeof event.gamma === 'number' || typeof event.beta === 'number') {
+      receivedNativeOrientation = true
+    }
+    sendTilt(event)
+  }
+
   function attachTiltListener() {
     if (tiltAttached) return
     tiltAttached = true
     resetTiltDeadband()
-    window.addEventListener('deviceorientation', sendTilt, true)
+    window.addEventListener('deviceorientation', onNativeTilt, true)
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', (event) => {
+      if (receivedNativeOrientation) return
+      const sample = extractRelayedOrientation(event)
+      if (!sample) return
+      usingParentRelay = true
+      if (tiltRequested) {
+        sendTilt(sample)
+      }
+    })
   }
 
   ports?.requestTiltPermission?.subscribe(async () => {
+    tiltRequested = true
+    if (usingParentRelay) {
+      resetTiltDeadband()
+      return
+    }
     try {
       if (
         typeof DeviceOrientationEvent !== 'undefined' &&
@@ -196,7 +223,7 @@ export function setupGameRuntime(ports, options = {}) {
         const result = await DeviceOrientationEvent.requestPermission()
         if (result === 'granted') {
           attachTiltListener()
-        } else {
+        } else if (!usingParentRelay) {
           resetTiltDeadband()
           if (tiltFormat === 'normalized') {
             ports?.tiltOrientationReceived?.send(0)
@@ -206,7 +233,7 @@ export function setupGameRuntime(ports, options = {}) {
         }
       } else if (typeof window !== 'undefined' && 'ondeviceorientation' in window) {
         attachTiltListener()
-      } else {
+      } else if (!usingParentRelay) {
         resetTiltDeadband()
         if (tiltFormat === 'normalized') {
           ports?.tiltOrientationReceived?.send(0)
@@ -215,11 +242,13 @@ export function setupGameRuntime(ports, options = {}) {
         }
       }
     } catch {
-      resetTiltDeadband()
-      if (tiltFormat === 'normalized') {
-        ports?.tiltOrientationReceived?.send(0)
-      } else {
-        ports?.tiltOrientationReceived?.send({ available: false, gamma: 0, beta: 0 })
+      if (!usingParentRelay) {
+        resetTiltDeadband()
+        if (tiltFormat === 'normalized') {
+          ports?.tiltOrientationReceived?.send(0)
+        } else {
+          ports?.tiltOrientationReceived?.send({ available: false, gamma: 0, beta: 0 })
+        }
       }
     }
   })

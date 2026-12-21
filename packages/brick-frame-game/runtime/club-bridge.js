@@ -5,6 +5,8 @@ const ALLOWED_GAMES = new Set(['racer', 'sails', 'city', 'play'])
 const DEFAULT_CLUB_ORIGIN = 'https://kerhotila.palikkaharrastajat.fi'
 const MAX_TITLE_LENGTH = 60
 
+export const CLUB_DEVICE_ORIENTATION_TYPE = 'brick-club:device-orientation'
+
 /**
  * Return whether an origin is permitted to host a Brick Club iframe bridge.
  */
@@ -24,6 +26,25 @@ export function isAllowedClubOrigin(origin) {
     return false
   } catch {
     return false
+  }
+}
+
+/**
+ * Validate a parent-relayed `brick-club:device-orientation` MessageEvent and
+ * return `{ beta, gamma }`, or `null` when untrusted or malformed.
+ */
+export function extractRelayedOrientation(event) {
+  if (!event || !isAllowedClubOrigin(event.origin)) return null
+  const data = event.data
+  if (!data || typeof data !== 'object' || data.type !== CLUB_DEVICE_ORIENTATION_TYPE) {
+    return null
+  }
+  const hasBeta = typeof data.beta === 'number' && Number.isFinite(data.beta)
+  const hasGamma = typeof data.gamma === 'number' && Number.isFinite(data.gamma)
+  if (!hasBeta && !hasGamma) return null
+  return {
+    beta: hasBeta ? data.beta : null,
+    gamma: hasGamma ? data.gamma : null,
   }
 }
 

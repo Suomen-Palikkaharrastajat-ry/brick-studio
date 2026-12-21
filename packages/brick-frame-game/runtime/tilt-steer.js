@@ -29,6 +29,8 @@
 // `Game.Ports.tiltSteer`, `Game.Ports.tiltStatus`, and (when
 // `emitOrientation` is true) `Game.Ports.tiltOrientationReceived`.
 
+import { extractRelayedOrientation } from './club-bridge.js'
+
 const DEAD_ZONE_DEG = 3
 const FULL_LOCK_DEG = 22
 const ORIENTATION_DEADBAND_DEG = 0.5
@@ -98,10 +100,15 @@ export function setupTiltSteer(
   // and there is no toggle. Only when permission is denied or no sensor
   // reports does tilt switch off, and then the on-screen buttons take over.
   const forced = forceOnPhones && defaultTiltOn()
-  let enabled = available && (forced || readMode(storageKey))
+  const wantedByDefault = forced || readMode(storageKey)
+  const isEmbedded = typeof window !== 'undefined' && window.parent && window.parent !== window
+  let enabled = available && wantedByDefault
   let permitted = !needsPermission
   let requesting = false
   let listening = false
+  let userTurnedOff = false
+  let receivedNativeOrientation = false
+  let usingParentRelay = false
   let lastAngle = null
   let neutral = null
   let lastSent = null
@@ -153,15 +160,37 @@ export function setupTiltSteer(
     }
   }
 
+  function onNativeOrientation(event) {
+    if (typeof event.gamma !== 'number' && typeof event.beta !== 'number') return
+    receivedNativeOrientation = true
+    onOrientation(event)
+  }
+
+  function onParentMessage(event) {
+    if (!available || receivedNativeOrientation) return
+    const sample = extractRelayedOrientation(event)
+    if (!sample) return
+    usingParentRelay = true
+    permitted = true
+    listening = true
+    if (!enabled && !userTurnedOff && wantedByDefault) {
+      enabled = true
+      neutral = null
+      resetOrientationDeadband()
+      sendStatus()
+    }
+    onOrientation(sample)
+  }
+
   function listen() {
     if (listening) return
     listening = true
-    window.addEventListener('deviceorientation', onOrientation, true)
+    window.addEventListener('deviceorientation', onNativeOrientation, true)
   }
 
-  function turnOff() {
+  function turnOff(persist = true) {
     enabled = false
-    saveMode(storageKey, false)
+    if (persist) saveMode(storageKey, false)
     resetOrientationDeadband()
     send(0)
     sendStatus()
@@ -170,12 +199,13 @@ export function setupTiltSteer(
   // Must be called synchronously from a tap.
   function enable() {
     if (!available) return
-    if (permitted) {
+    userTurnedOff = false
+    if (usingParentRelay || permitted) {
       enabled = true
       saveMode(storageKey, true)
       neutral = null
       resetOrientationDeadband()
-      listen()
+      if (!usingParentRelay) listen()
       sendStatus()
       return
     }
@@ -186,7 +216,7 @@ export function setupTiltSteer(
       request = window.DeviceOrientationEvent.requestPermission()
     } catch {
       requesting = false
-      turnOff()
+      if (!usingParentRelay) turnOff(!isEmbedded)
       return
     }
     Promise.resolve(request)
@@ -200,13 +230,13 @@ export function setupTiltSteer(
           resetOrientationDeadband()
           listen()
           sendStatus()
-        } else {
-          turnOff()
+        } else if (!usingParentRelay) {
+          turnOff(!isEmbedded)
         }
       })
       .catch(() => {
         requesting = false
-        turnOff()
+        if (!usingParentRelay) turnOff(!isEmbedded)
       })
   }
 
@@ -217,7 +247,8 @@ export function setupTiltSteer(
       if (!target) return
       if (target.closest('[data-tilt-toggle]')) {
         if (enabled) {
-          turnOff()
+          userTurnedOff = true
+          turnOff(true)
         } else {
           enable()
         }
@@ -231,6 +262,10 @@ export function setupTiltSteer(
     },
     true,
   )
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', onParentMessage)
+  }
 
   ports?.calibrateTilt?.subscribe(() => {
     neutral = lastAngle
