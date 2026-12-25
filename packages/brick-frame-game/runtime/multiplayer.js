@@ -318,6 +318,20 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
   }
   const storage = resilient ? (options.storage !== undefined ? options.storage : defaultStorage()) : null
   const transportTimers = options.setTimeout ? timers : {}
+  const getDefaultName = typeof options.getDefaultName === 'function' ? options.getDefaultName : null
+  const onRoomCodeChanged =
+    typeof options.onRoomCodeChanged === 'function' ? options.onRoomCodeChanged : null
+  let lastReportedRoomCode = ''
+
+  function preferDefaultName(rawName) {
+    const clean = String(rawName ?? '').trim()
+    const generic = /^(?:host|player|isäntä|pelaaja|rakentaja)(?:\s+\d+)?$/i
+    if ((!clean || generic.test(clean)) && getDefaultName) {
+      const fromClub = String(getDefaultName() ?? '').trim()
+      if (fromClub) return fromClub
+    }
+    return clean
+  }
 
   let broadcaster = null
   let viewer = null
@@ -606,6 +620,15 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
       players: playerList,
       events,
     })
+    const activeCode = roomId ? String(roomId).toUpperCase() : ''
+    if (onRoomCodeChanged && activeCode !== lastReportedRoomCode) {
+      lastReportedRoomCode = activeCode
+      try {
+        onRoomCodeChanged(activeCode)
+      } catch {
+        // ignore callback error
+      }
+    }
     emitConnection()
   }
 
@@ -1916,19 +1939,20 @@ export function createMultiplayerManager(ports, signalingUrl = DEFAULT_SIGNALING
 
   // Hook Elm ports
   ports?.createMultiplayerRoom?.subscribe(({ roomId: rId, courseId, name, vehicle, vehicleHash, maxPlayers }) => {
-    startHost(rId, courseId, name, vehicle ?? vehicleHash, maxPlayers)
+    startHost(rId, courseId, preferDefaultName(name), vehicle ?? vehicleHash, maxPlayers)
   })
 
   ports?.joinMultiplayerRoom?.subscribe(({ roomId: rId, name, vehicle, vehicleHash }) => {
     const payload = vehicle ?? vehicleHash
+    const resolvedName = preferDefaultName(name)
     const target = rId || (role === 'player' ? roomId : '') || lastRoomId || readPendingRoomId()
     if (resilient && target) {
-      resumeOrJoin(target, name, payload)
+      resumeOrJoin(target, resolvedName, payload)
     } else if (role === 'player' && viewer && target === roomId) {
       // Already in that room: only the vehicle changes.
       setVehicle(payload)
     } else if (target) {
-      joinRoom(target, name, payload)
+      joinRoom(target, resolvedName, payload)
     } else {
       reportError('No room code to join. Open the room link from the host.')
     }
