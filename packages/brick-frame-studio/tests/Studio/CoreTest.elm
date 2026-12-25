@@ -411,6 +411,7 @@ suite =
         , magneticSnapCollisionSuite
         , copyPasteSuite
         , groupLockSuite
+        , embeddedBackdropSuite
         ]
 
 
@@ -3646,4 +3647,48 @@ groupLockSuite =
                         select [ 0 ] grouped
                 in
                 Expect.equal single.history (press single).history
+        ]
+
+
+embeddedBackdropSuite : Test
+embeddedBackdropSuite =
+    describe "in-world embedded builder hooks"
+        [ test "initWithPartCache seeds loaded host parts and preserves camera/minSceneRadius" <|
+            \_ ->
+                let
+                    hostCache =
+                        Dict.fromList [ ( "host-brick.dat", Loaded [] ) ]
+
+                    baseCfg =
+                        { ldrawBase = "/ldraw"
+                        , ldrawFallbackBase = ""
+                        , defaultModelUrl = ""
+                        , initialHash = ""
+                        , supportsPointerEvents = True
+                        , document = Document.empty
+                        , gridStep = Just 20
+                        , rotateStep = Just 90
+                        , snapDistance = Just 24.0
+                        , collisionMode = Nothing
+                        }
+
+                    ( model, _ ) =
+                        Core.initWithPartCache hostCache baseCfg
+
+                    configured =
+                        model
+                            |> Core.setMinSceneRadius 3000
+                            |> Core.setCamera { defaultCam | azimuth = 0.5, distance = 420 }
+                            |> Core.seedPartCache (Dict.fromList [ ( "extra-brick.dat", Loaded [] ) ])
+
+                    defaultCam =
+                        Camera.init
+                in
+                Expect.all
+                    [ \m -> Expect.equal (Just (Loaded [])) (Dict.get "host-brick.dat" m.viewport.partCache)
+                    , \m -> Expect.equal (Just (Loaded [])) (Dict.get "extra-brick.dat" m.viewport.partCache)
+                    , \m -> Expect.atLeast 3000 m.viewport.camera.sceneRadius
+                    , \m -> Expect.within (Expect.Absolute 1.0e-6) 0.5 m.viewport.camera.azimuth
+                    ]
+                    configured
         ]

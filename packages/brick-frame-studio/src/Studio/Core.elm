@@ -42,6 +42,7 @@ module Studio.Core exposing
     , hasClipboard
     , hasSelection
     , init
+    , initWithPartCache
     , isBitDrag
     , isDragging
     , isGlued
@@ -58,11 +59,13 @@ module Studio.Core exposing
     , renderQuality
     , resetDocument
     , rotateSelection
+    , seedPartCache
     , selectAll
     , selectNeighbour
     , selectionCount
     , selectionGlued
     , selectionMovable
+    , setCamera
     , setCollisionMode
     , setDragMode
     , setDragSettles
@@ -73,6 +76,7 @@ module Studio.Core exposing
     , setGlued
     , setGridStep
     , setHelpVisible
+    , setMinSceneRadius
     , setNudgeSteps
     , setPasteEnabled
     , setPreview
@@ -89,6 +93,7 @@ module Studio.Core exposing
     , undo
     , update
     , view
+    , viewWithBackdrop
     , viewWithExtra
     )
 
@@ -382,11 +387,38 @@ grabRadius model =
         16
 
 
-{-| Initialize the studio component.
+{-| Initialize the studio component with embedded parts only.
 -}
 init : Config -> ( Model, Cmd Msg )
-init config =
+init =
+    initWithPartCache EmbeddedParts.cache
+
+
+{-| Initialize a `Studio.Core` model pre-seeded with `hostPartCache` (merged
+over `EmbeddedParts.cache`) so parts already loaded by an in-game host render
+immediately without redundant network fetches.
+-}
+initWithPartCache : Resolve.PartCache -> Config -> ( Model, Cmd Msg )
+initWithPartCache hostPartCache config =
     let
+        seededCache =
+            Dict.foldl
+                (\key status acc ->
+                    case status of
+                        Resolve.Loaded _ ->
+                            case Dict.get key acc of
+                                Just (Resolve.Loaded _) ->
+                                    acc
+
+                                _ ->
+                                    Dict.insert key status acc
+
+                        _ ->
+                            acc
+                )
+                EmbeddedParts.cache
+                hostPartCache
+
         viewportConfig =
             { ldrawBase = config.ldrawBase
             , ldrawFallbackBase = config.ldrawFallbackBase
@@ -395,7 +427,7 @@ init config =
             , supportsPointerEvents = config.supportsPointerEvents
             , useWindowResize = False
             , renderStyle = Style.defaultStyle
-            , partCache = EmbeddedParts.cache
+            , partCache = seededCache
             }
 
         ( initialViewport, viewportCmd ) =
@@ -644,6 +676,30 @@ gamepad's right stick).
 orbitCamera : Float -> Float -> Float -> Model -> Model
 orbitCamera azimuthDelta elevationDelta zoomRatio model =
     { model | viewport = Viewport.orbitCamera azimuthDelta elevationDelta zoomRatio model.viewport }
+
+
+{-| Replace the studio's viewport camera and switch to manual camera mode so
+an in-game host can hand off its world camera seamlessly.
+-}
+setCamera : Camera.Camera -> Model -> Model
+setCamera cam model =
+    { model | viewport = Viewport.setCamera cam model.viewport }
+
+
+{-| Set a minimum `sceneRadius` (in LDU) on the studio's camera that survives
+auto-framing, keeping host-rendered world backdrops inside the far clip plane.
+-}
+setMinSceneRadius : Float -> Model -> Model
+setMinSceneRadius radius model =
+    { model | viewport = Viewport.setMinSceneRadius radius model.viewport }
+
+
+{-| Merge already-loaded part definitions from a host `PartCache` into the
+studio viewport's cache to avoid redundant network fetches on entry.
+-}
+seedPartCache : Resolve.PartCache -> Model -> Model
+seedPartCache cache model =
+    { model | viewport = Viewport.seedPartCache cache model.viewport }
 
 
 {-| Keep the viewport's `secondFingerShift` flag in sync with an active drag in
@@ -4051,6 +4107,28 @@ viewWithExtra :
     -> Model
     -> Html Msg
 viewWithExtra config model =
+    viewWithBackdrop
+        { width = config.width
+        , height = config.height
+        , backgroundEntities = \_ _ -> []
+        , extraEntities = config.extraEntities
+        }
+        model
+
+
+{-| Render the 3D studio viewport with host-supplied background entities drawn
+before the LDraw model (e.g. live surrounding city blocks, terrain, sky) and
+foreground `extraEntities` drawn after it (e.g. boundary cages, water).
+-}
+viewWithBackdrop :
+    { width : Int
+    , height : Int
+    , backgroundEntities : Camera.Camera -> Float -> List Entity
+    , extraEntities : Camera.Camera -> Float -> List Entity
+    }
+    -> Model
+    -> Html Msg
+viewWithBackdrop config model =
     let
         dragAxisGuide =
             case model.drag of
@@ -4089,8 +4167,11 @@ viewWithExtra config model =
         , Attr.style "overflow" "hidden"
         ]
         [ Html.map ViewportMsg
-            (Viewport.view
-                { extraEntities =
+            (Viewport.viewWithBackground
+                { backgroundEntities =
+                    \camera _ aspect ->
+                        config.backgroundEntities camera aspect
+                , extraEntities =
                     \camera style aspect ->
                         Overlay.entities camera
                             aspect

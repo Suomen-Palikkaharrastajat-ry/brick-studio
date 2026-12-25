@@ -1793,4 +1793,67 @@ documentSuite =
                 in
                 Viewport.pivotOn (vec3 80 10 0) model
                     |> Expect.equal model
+        , test "setMinSceneRadius keeps sceneRadius above floor across FitView" <|
+            \_ ->
+                let
+                    model =
+                        loaded (bricks 1)
+                            |> Viewport.setMinSceneRadius 2400
+
+                    ( refit, _ ) =
+                        update FitView model
+                in
+                Expect.all
+                    [ \m -> Expect.atLeast 2400 m.camera.sceneRadius
+                    , \m -> Expect.atLeast 6000 (Camera.farPlane m.camera)
+                    ]
+                    refit
+        , test "setCamera switches to manual mode and preserves minSceneRadius" <|
+            \_ ->
+                let
+                    customCam =
+                        Camera.init
+                            |> (\c -> { c | azimuth = 1.2, elevation = 0.4, distance = 350, target = vec3 10 20 30 })
+
+                    model =
+                        idle
+                            |> Viewport.setMinSceneRadius 1800
+                            |> Viewport.setCamera customCam
+                in
+                Expect.all
+                    [ \m -> Expect.equal CameraManual m.cameraMode
+                    , \m -> Expect.within (Expect.Absolute 1.0e-6) 1.2 m.camera.azimuth
+                    , \m -> Expect.atLeast 1800 m.camera.sceneRadius
+                    ]
+                    model
+        , test "seedPartCache merges loaded parts without overwriting existing loaded entries" <|
+            \_ ->
+                let
+                    existingLines =
+                        [ Comment "existing" ]
+
+                    incomingLines =
+                        [ Comment "incoming" ]
+
+                    baseModel =
+                        { idle | partCache = Dict.fromList [ ( "a.dat", Loaded existingLines ), ( "b.dat", Loading ) ] }
+
+                    seeded =
+                        Viewport.seedPartCache
+                            (Dict.fromList
+                                [ ( "a.dat", Loaded incomingLines )
+                                , ( "b.dat", Loaded incomingLines )
+                                , ( "c.dat", Loaded incomingLines )
+                                , ( "d.dat", Failed "missing" )
+                                ]
+                            )
+                            baseModel
+                in
+                Expect.all
+                    [ \m -> Expect.equal (Just (Loaded existingLines)) (Dict.get "a.dat" m.partCache)
+                    , \m -> Expect.equal (Just (Loaded incomingLines)) (Dict.get "b.dat" m.partCache)
+                    , \m -> Expect.equal (Just (Loaded incomingLines)) (Dict.get "c.dat" m.partCache)
+                    , \m -> Expect.equal Nothing (Dict.get "d.dat" m.partCache)
+                    ]
+                    seeded
         ]

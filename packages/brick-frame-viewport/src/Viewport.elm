@@ -1,5 +1,6 @@
 module Viewport exposing
-    ( CameraMode(..)
+    ( BackgroundViewConfig
+    , CameraMode(..)
     , Config
     , Event(..)
     , HeldControl(..)
@@ -27,10 +28,13 @@ module Viewport exposing
     , pivotOn
     , pressedWithShift
     , renderQuality
+    , seedPartCache
     , setActivePath
     , setActiveSources
+    , setCamera
     , setCanvasOrigin
     , setHiddenSources
+    , setMinSceneRadius
     , setRenderQuality
     , setSecondFingerShift
     , setShiftPressGrabs
@@ -44,6 +48,7 @@ module Viewport exposing
     , subscriptions
     , update
     , view
+    , viewWithBackground
     )
 
 {-| A 3D viewport as a stateful component: camera, input and model loading.
@@ -279,6 +284,7 @@ type alias Model =
     , canvasOrigin : ( Float, Float )
     , multiTouchInteraction : Bool
     , secondaryTouch : Maybe SecondaryTouch
+    , minSceneRadius : Float
     }
 
 
@@ -410,6 +416,7 @@ init config =
       , canvasOrigin = ( 0, 0 )
       , multiTouchInteraction = False
       , secondaryTouch = Nothing
+      , minSceneRadius = 0.0
       }
     , Cmd.batch <|
         (if config.useWindowResize then
@@ -2142,6 +2149,7 @@ frameModelBounds model =
                         -- Framing the whole model is an outside-in view; walking
                         -- with a 7500 LDU pivot in front of you is not.
                         |> Camera.setNavigation Camera.Orbit
+                        |> clampSceneRadius model.minSceneRadius
                 , cameraMode = CameraAutoFit
             }
 
@@ -2274,6 +2282,7 @@ applyViewPreset preset model =
                 | camera =
                     { framed | azimuth = azimuth, elevation = elevation }
                         |> Camera.setNavigation Camera.Orbit
+                        |> clampSceneRadius model.minSceneRadius
                 , cameraMode = CameraManual
             }
 
@@ -2558,11 +2567,13 @@ frameEditedScene model =
                         model.modelBounds == Nothing
 
                     camera =
-                        if firstContent && model.cameraMode == CameraAutoFit then
+                        (if firstContent && model.cameraMode == CameraAutoFit then
                             Framing.cameraForBounds model.width model.height bounds.center bounds.radius model.camera
 
-                        else
+                         else
                             Framing.applyZoomRange model.width model.height bounds.radius model.camera
+                        )
+                            |> clampSceneRadius model.minSceneRadius
                 in
                 { model | camera = camera, modelBounds = Just bounds }
 
@@ -2584,12 +2595,14 @@ refitForCanvas model =
         Just bounds ->
             { model
                 | camera =
-                    case model.cameraMode of
+                    (case model.cameraMode of
                         CameraAutoFit ->
                             Framing.cameraForBounds model.width model.height bounds.center bounds.radius model.camera
 
                         CameraManual ->
                             Framing.applyZoomRange model.width model.height bounds.radius model.camera
+                    )
+                        |> clampSceneRadius model.minSceneRadius
             }
 
         Nothing ->
@@ -3159,12 +3172,14 @@ finishLoadingInstanced placements model =
             Framing.modelBoundsFromInstanced instanced
 
         nextCamera =
-            case model.cameraMode of
+            (case model.cameraMode of
                 CameraAutoFit ->
                     Framing.cameraForBounds model.width model.height bounds.center bounds.radius model.camera
 
                 CameraManual ->
                     Framing.applyZoomRange model.width model.height bounds.radius model.camera
+            )
+                |> clampSceneRadius model.minSceneRadius
     in
     ( syncVisibleInstancedScene
         { model
@@ -3191,7 +3206,7 @@ finishLoadingBaked model =
             Framing.modelBoundsFromLines model.topLevelLines model.partCache
 
         nextCamera =
-            case ( model.cameraMode, bounds ) of
+            (case ( model.cameraMode, bounds ) of
                 ( CameraAutoFit, Just b ) ->
                     Framing.cameraForBounds model.width model.height b.center b.radius model.camera
 
@@ -3200,6 +3215,8 @@ finishLoadingBaked model =
 
                 _ ->
                     model.camera
+            )
+                |> clampSceneRadius model.minSceneRadius
     in
     ( { model
         | camera = nextCamera
@@ -3612,6 +3629,73 @@ setActivePath activePath model =
             { model | activePath = activePath, activeSources = Nothing }
 
 
+{-| Ensure the camera's `sceneRadius` is at least `minRadius` so host-rendered
+world backdrops are not clipped by `Camera.farPlane`.
+-}
+clampSceneRadius : Float -> Camera -> Camera
+clampSceneRadius minRadius cam =
+    if minRadius > cam.sceneRadius then
+        Camera.setSceneRadius minRadius cam
+
+    else
+        cam
+
+
+{-| Set a floor on the camera's `sceneRadius` (in LDU) that survives model
+auto-framing and canvas resizes. Useful when the host renders a larger world
+backdrop (such as surrounding city blocks or islands) in the same canvas.
+-}
+setMinSceneRadius : Float -> Model -> Model
+setMinSceneRadius radius model =
+    let
+        clamped =
+            max 0 radius
+    in
+    { model
+        | minSceneRadius = clamped
+        , camera = clampSceneRadius clamped model.camera
+    }
+
+
+{-| Replace the viewport camera and switch to manual camera mode (cancelling
+any active pivot glide) so a host can hand off an in-game camera smoothly.
+-}
+setCamera : Camera -> Model -> Model
+setCamera cam model =
+    { model
+        | camera = clampSceneRadius model.minSceneRadius cam
+        , cameraMode = CameraManual
+        , pivotTween = Nothing
+    }
+
+
+{-| Merge already-`Loaded` part definitions from a host `PartCache` into the
+viewport's cache without overwriting entries already `Loaded` here.
+-}
+seedPartCache : PartCache -> Model -> Model
+seedPartCache incoming model =
+    let
+        merged =
+            Dict.foldl
+                (\key status acc ->
+                    case status of
+                        Loaded _ ->
+                            case Dict.get key acc of
+                                Just (Loaded _) ->
+                                    acc
+
+                                _ ->
+                                    Dict.insert key status acc
+
+                        _ ->
+                            acc
+                )
+                model.partCache
+                incoming
+    in
+    { model | partCache = merged }
+
+
 {-| How the host decorates the canvas.
 
 `extraEntities camera style aspect` adds host-owned entities — moving gears, a
@@ -3622,6 +3706,21 @@ redraws continuously anyway, as a running simulation does.
 -}
 type alias ViewConfig =
     { extraEntities : Camera -> Style.Style -> Float -> List WebGL.Entity
+    , coarsenWhileMoving : Bool
+    }
+
+
+{-| How the host decorates the canvas both behind and in front of the model.
+
+`backgroundEntities` draws _before_ the LDraw scene (sky domes, surrounding
+world terrain/lots, opaque backdrops) so translucent bricks and ghosts blend
+correctly over them; `extraEntities` draws _after_ (selection outlines, guides,
+translucent water).
+
+-}
+type alias BackgroundViewConfig =
+    { backgroundEntities : Camera -> Style.Style -> Float -> List WebGL.Entity
+    , extraEntities : Camera -> Style.Style -> Float -> List WebGL.Entity
     , coarsenWhileMoving : Bool
     }
 
@@ -3699,30 +3798,54 @@ withoutHidden hidden scene =
 -}
 view : ViewConfig -> Model -> Html Msg
 view config model =
+    viewWithBackground
+        { backgroundEntities = \_ _ _ -> []
+        , extraEntities = config.extraEntities
+        , coarsenWhileMoving = config.coarsenWhileMoving
+        }
+        model
+
+
+{-| The WebGL canvas with host-supplied background entities drawn before the
+LDraw scene and foreground `extraEntities` drawn after it.
+-}
+viewWithBackground : BackgroundViewConfig -> Model -> Html Msg
+viewWithBackground config model =
     let
         aspect =
             toFloat model.width / toFloat model.height
 
+        renderCamera =
+            clampSceneRadius model.minSceneRadius model.camera
+
+        background =
+            config.backgroundEntities renderCamera model.renderStyle aspect
+
+        foreground =
+            config.extraEntities renderCamera model.renderStyle aspect
+
         entities =
             case ( model.scene, model.visibleInstancedScene ) of
                 ( Just scene, _ ) ->
-                    Scene.renderSceneWithStyle scene model.camera model.renderStyle model.width model.height
-                        ++ config.extraEntities model.camera model.renderStyle aspect
+                    background
+                        ++ Scene.renderSceneWithStyle scene renderCamera model.renderStyle model.width model.height
+                        ++ foreground
 
                 ( Nothing, Just instanced ) ->
-                    Instanced.renderWithGhost
-                        { camera = model.camera
-                        , style = model.renderStyle
-                        , width = model.width
-                        , height = model.height
-                        , coarsen = config.coarsenWhileMoving && model.refineFrames > 0
-                        , activeSources = model.activeSources
-                        }
-                        instanced
-                        ++ config.extraEntities model.camera model.renderStyle aspect
+                    background
+                        ++ Instanced.renderWithGhost
+                            { camera = renderCamera
+                            , style = model.renderStyle
+                            , width = model.width
+                            , height = model.height
+                            , coarsen = config.coarsenWhileMoving && model.refineFrames > 0
+                            , activeSources = model.activeSources
+                            }
+                            instanced
+                        ++ foreground
 
                 ( Nothing, Nothing ) ->
-                    config.extraEntities model.camera model.renderStyle aspect
+                    background ++ foreground
     in
     WebGL.toHtmlWith
         [ WebGL.antialias
