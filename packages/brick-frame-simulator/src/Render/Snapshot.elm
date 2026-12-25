@@ -1,4 +1,4 @@
-module Render.Snapshot exposing (Placed, Triangle, floatsPerTriangle, materialFor, placedTriangles)
+module Render.Snapshot exposing (Placed, Triangle, appendPlacedTriangles, floatsPerTriangle, materialFor, placedTriangles)
 
 {-| Flatten drawn geometry into the triangle list the offline path tracer reads.
 
@@ -62,7 +62,15 @@ through `matrix`; the colour and material come from the first corner.
 -}
 placedTriangles : Placed -> List Triangle -> List Float
 placedTriangles placed triangles =
-    List.foldr (appendTriangle placed) [] triangles
+    appendPlacedTriangles placed triangles []
+
+
+{-| Prepend flattened triangles of one placement onto `acc`, avoiding
+intermediate list concatenation when assembling multi-object scenes.
+-}
+appendPlacedTriangles : Placed -> List Triangle -> List Float -> List Float
+appendPlacedTriangles placed triangles acc =
+    List.foldr (appendTriangle placed) acc triangles
 
 
 appendTriangle : Placed -> Triangle -> List Float -> List Float

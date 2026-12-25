@@ -1,5 +1,6 @@
 module Viewport.Snapshot exposing
     ( CropRect
+    , encodeFrameRequest
     , encodePreviewRequest
     , encodeRequest
     , encodeRequestWithCrop
@@ -214,6 +215,41 @@ encodeRequestWithCrop config =
         , timeBudgetMs = Nothing
         , animation = Nothing
         , viewAspect = Nothing
+        }
+
+
+{-| Build a `captureRender` request for a frame drawn over a live 3D view of
+`viewSize` (CSS pixels). The camera keeps the view's aspect, `crop` is the
+frame within the view, and `width` × `height` is the exact output size.
+-}
+encodeFrameRequest :
+    { filename : String
+    , camera : Camera
+    , lightDirection : Maybe Vec3
+    , triangles : List Float
+    , viewSize : { width : Int, height : Int }
+    , crop : CropRect
+    , shader : Maybe String
+    , width : Int
+    , height : Int
+    , timeBudgetMs : Maybe Int
+    , animation : Maybe { frames : Int, durationSeconds : Float, samplesPerPixel : Maybe Int, framesExtraTriangles : Maybe (List (List Float)) }
+    }
+    -> Encode.Value
+encodeFrameRequest config =
+    encodeRequestWithOptions
+        { filename = config.filename
+        , camera = config.camera
+        , lightDirection = config.lightDirection
+        , triangles = config.triangles
+        , crop = Just config.crop
+        , outlineEdges = Nothing
+        , shader = config.shader
+        , width = Just config.width
+        , height = Just config.height
+        , timeBudgetMs = config.timeBudgetMs
+        , animation = config.animation
+        , viewAspect = Just (toFloat (max 1 config.viewSize.width) / toFloat (max 1 config.viewSize.height))
         }
 
 

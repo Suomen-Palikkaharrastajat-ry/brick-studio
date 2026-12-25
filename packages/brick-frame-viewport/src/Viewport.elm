@@ -3542,7 +3542,7 @@ snapshotFrameRequest :
     -> Model
     -> Encode.Value
 snapshotFrameRequest config model =
-    Snapshot.encodeRequestWithOptions
+    Snapshot.encodeFrameRequest
         { filename = config.filename
         , camera = model.camera
         , lightDirection = lightDirection model
@@ -3554,14 +3554,13 @@ snapshotFrameRequest config model =
                 , activeSources = model.activeSources
                 }
                 ++ config.extraTriangles
-        , crop = Just config.crop
-        , outlineEdges = Nothing
+        , viewSize = { width = model.width, height = model.height }
+        , crop = config.crop
         , shader = config.shader
-        , width = Just config.width
-        , height = Just config.height
+        , width = config.width
+        , height = config.height
         , timeBudgetMs = config.timeBudgetMs
         , animation = config.animation
-        , viewAspect = Just (toFloat (max 1 model.width) / toFloat (max 1 model.height))
         }
 
 

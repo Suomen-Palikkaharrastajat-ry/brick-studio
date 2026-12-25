@@ -149,5 +149,10 @@ suite =
                 \_ ->
                     Snapshot.placedTriangles placed []
                         |> Expect.equal []
+            , test "appendPlacedTriangles prepends flattened floats onto an existing accumulator" <|
+                \_ ->
+                    Snapshot.appendPlacedTriangles placed [ brickFace red 0 ] [ 99, 100 ]
+                        |> Expect.equal
+                            [ 0, 24, 0, 20, 24, 0, 0, 24, -20, 0.5, 0.25, 0.125, 1, 0, 99, 100 ]
             ]
         ]

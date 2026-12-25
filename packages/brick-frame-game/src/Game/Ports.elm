@@ -1,6 +1,8 @@
 port module Game.Ports exposing
     ( binaryHashDecoded
     , calibrateTilt
+    , cancelSnapshot
+    , captureRender
     , carryBuildToClub
     , clipboardRead
     , clipboardReadFailed
@@ -34,12 +36,16 @@ port module Game.Ports exposing
     , requestGeometryFlatten
     , requestTiltPermission
     , saveLeaderboard
+    , saveSnapshot
     , sendMultiplayerEvents
     , sendMultiplayerTelemetry
     , setAudioMuted
     , setMultiplayerVehicle
     , setQualityMode
     , setUrlHash
+    , snapshotFailed
+    , snapshotProgress
+    , snapshotReady
     , startMultiplayerCountdown
     , storeLanguage
     , tiltOrientationReceived
@@ -344,3 +350,35 @@ port setQualityMode : String -> Cmd msg
 {-| Hand a finished build (`#b/...`) to a parent Brick Club host via `postMessage` (`club-bridge.js`).
 -}
 port carryBuildToClub : { game : String, hash : String, title : String } -> Cmd msg
+
+
+{-| Ask the offline path tracer (`snapshot.js`) for a still PNG or animated WebP
+render. Build the payload with `Viewport.Snapshot.encodeFrameRequest` or
+`Studio.Snapshot.requestForModal`.
+-}
+port captureRender : Json.Encode.Value -> Cmd msg
+
+
+{-| Stop an in-flight path-tracer render and terminate its worker pool.
+-}
+port cancelSnapshot : () -> Cmd msg
+
+
+{-| Path-tracer progress report decoded by `UI.SnapshotModal.setProgressValue`.
+-}
+port snapshotProgress : (Json.Decode.Value -> msg) -> Sub msg
+
+
+{-| Path-tracer failure message for the user.
+-}
+port snapshotFailed : (String -> msg) -> Sub msg
+
+
+{-| Finished path-traced PNG or animated WebP preview ready for display or saving.
+-}
+port snapshotReady : ({ dataUrl : String, filename : String } -> msg) -> Sub msg
+
+
+{-| Trigger browser file download of a rendered snapshot.
+-}
+port saveSnapshot : { dataUrl : String, filename : String } -> Cmd msg

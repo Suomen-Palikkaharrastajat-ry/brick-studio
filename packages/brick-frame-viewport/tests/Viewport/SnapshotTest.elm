@@ -360,6 +360,33 @@ suite =
                                 >> Result.toMaybe
                                 >> Expect.equal Nothing
                             ]
+            , test "encodeFrameRequest sets viewAspect from viewSize along with crop and output size" <|
+                \_ ->
+                    Snapshot.encodeFrameRequest
+                        { filename = "city.png"
+                        , camera = Camera.init
+                        , lightDirection = Just (Vec3.vec3 0.5 0.8 0.4)
+                        , triangles = firstTriangle
+                        , viewSize = { width = 1200, height = 800 }
+                        , crop = { x = 0.1, y = 0.05, width = 0.8, height = 0.9 }
+                        , shader = Just "glossy"
+                        , width = 1920
+                        , height = 1080
+                        , timeBudgetMs = Just 30000
+                        , animation = Nothing
+                        }
+                        |> Expect.all
+                            [ Decode.decodeValue (Decode.field "viewAspect" Decode.float)
+                                >> Expect.equal (Ok 1.5)
+                            , Decode.decodeValue (Decode.field "width" Decode.int)
+                                >> Expect.equal (Ok 1920)
+                            , Decode.decodeValue (Decode.field "height" Decode.int)
+                                >> Expect.equal (Ok 1080)
+                            , Decode.decodeValue (Decode.at [ "crop", "width" ] Decode.float)
+                                >> Expect.equal (Ok 0.8)
+                            , Decode.decodeValue (Decode.field "filename" Decode.string)
+                                >> Expect.equal (Ok "city.png")
+                            ]
             ]
         ]
 
