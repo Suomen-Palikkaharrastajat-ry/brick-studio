@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  CLUB_CARRY_BUILD_TYPE,
+  CLUB_SESSION_STATE_TYPE,
+  CLUB_VISITOR_CONTEXT_TYPE,
+  extractClubVisitorContext,
   isAllowedClubOrigin,
   normalizeCarriedHash,
+  postCarryBuildToClub,
+  postClubSessionState,
+  readClubVisitorFromUrl,
   resolveClubParentOrigin,
   setupClubBridge,
+  setupClubVisitorListener,
 } from './club-bridge.js'
 
 describe('club-bridge', () => {
@@ -103,13 +111,141 @@ describe('club-bridge', () => {
     assert.deepEqual(sent, [
       {
         msg: {
-          type: 'brick-club:carry-build',
+          type: CLUB_CARRY_BUILD_TYPE,
           game: 'racer',
           hash: '#b/MYCAR99',
           title: 'Punainen auto',
         },
         origin: 'https://kerhotila.palikkaharrastajat.fi',
       },
+    ])
+  })
+
+  it('supports standalone postCarryBuildToClub for brick-play builds', () => {
+    const sent = []
+    const win = {
+      location: { hostname: 'rakenna.palikkaharrastajat.fi' },
+      parent: {
+        postMessage: (msg, origin) => sent.push({ msg, origin }),
+      },
+    }
+    const ok = postCarryBuildToClub(
+      { game: 'play', hash: '#b/PLAY123', title: 'Rakennelma' },
+      { win, doc: { referrer: 'https://kerhotila.palikkaharrastajat.fi/' } },
+    )
+    assert.equal(ok, true)
+    assert.deepEqual(sent[0].msg, {
+      type: CLUB_CARRY_BUILD_TYPE,
+      game: 'play',
+      hash: '#b/PLAY123',
+      title: 'Rakennelma',
+    })
+  })
+
+  it('posts validated session-state messages for active and inactive live rooms', () => {
+    const sent = []
+    const win = {
+      location: { hostname: 'ohoi.palikkaharrastajat.fi' },
+      parent: {
+        postMessage: (msg, origin) => sent.push({ msg, origin }),
+      },
+    }
+    const doc = { referrer: 'https://kerhotila.palikkaharrastajat.fi/' }
+
+    assert.equal(
+      postClubSessionState({ game: 'sails', active: true, kind: 'room', code: 'ab12cd' }, { win, doc }),
+      true,
+    )
+    assert.equal(
+      postClubSessionState(
+        { game: 'play', active: true, kind: 'competition', code: 'kisa99', hash: '#/game/KISA99' },
+        { win, doc },
+      ),
+      true,
+    )
+    assert.equal(
+      postClubSessionState({ game: 'sails', active: false }, { win, doc }),
+      true,
+    )
+    assert.equal(
+      postClubSessionState({ game: 'sails', active: true, kind: 'room', code: '!' }, { win, doc }),
+      false,
+    )
+
+    assert.deepEqual(
+      sent.map((entry) => entry.msg),
+      [
+        {
+          type: CLUB_SESSION_STATE_TYPE,
+          game: 'sails',
+          active: true,
+          kind: 'room',
+          code: 'AB12CD',
+          hash: '#room=AB12CD',
+        },
+        {
+          type: CLUB_SESSION_STATE_TYPE,
+          game: 'play',
+          active: true,
+          kind: 'competition',
+          code: 'KISA99',
+          hash: '#/game/KISA99',
+        },
+        {
+          type: CLUB_SESSION_STATE_TYPE,
+          game: 'sails',
+          active: false,
+          kind: '',
+          code: '',
+          hash: '',
+        },
+      ],
+    )
+  })
+
+  it('reads and validates visitor context from URL params and parent messages', () => {
+    assert.deepEqual(
+      readClubVisitorFromUrl({
+        location: { search: '?embed=club&name=Matti%20Meik%C3%A4l%C3%A4inen&lang=fi' },
+      }),
+      { embedded: true, name: 'Matti Meikäläinen', lang: 'fi' },
+    )
+
+    assert.deepEqual(
+      extractClubVisitorContext({
+        origin: 'https://kerhotila.palikkaharrastajat.fi',
+        data: { type: CLUB_VISITOR_CONTEXT_TYPE, name: '  Liisa  ', lang: 'fi', isMember: true },
+      }),
+      { name: 'Liisa', lang: 'fi', isMember: true },
+    )
+    assert.equal(
+      extractClubVisitorContext({
+        origin: 'https://evil.example.com',
+        data: { type: CLUB_VISITOR_CONTEXT_TYPE, name: 'Spoof', lang: 'fi' },
+      }),
+      null,
+    )
+
+    const received = []
+    let listener = null
+    const win = {
+      location: { search: '?embed=club&name=Alku&lang=fi' },
+      addEventListener: (_type, fn) => {
+        listener = fn
+      },
+      removeEventListener: () => {
+        listener = null
+      },
+    }
+    const stop = setupClubVisitorListener((ctx) => received.push(ctx), { win })
+    listener({
+      origin: 'https://kerhotila.palikkaharrastajat.fi',
+      data: { type: CLUB_VISITOR_CONTEXT_TYPE, name: 'Uusi', lang: 'fi', isMember: true },
+    })
+    stop()
+    assert.deepEqual(received, [
+      { name: 'Alku', lang: 'fi', isMember: false },
+      { name: 'Uusi', lang: 'fi', isMember: true },
     ])
   })
 })

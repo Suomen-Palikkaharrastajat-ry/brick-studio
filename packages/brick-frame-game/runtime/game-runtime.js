@@ -1,5 +1,10 @@
 import { decodeHash, isBinaryHash } from '../../brick-frame-viewport/runtime/url-hash-codec.js'
-import { extractRelayedOrientation, setupClubBridge } from './club-bridge.js'
+import {
+  extractClubVisitorContext,
+  extractRelayedOrientation,
+  readClubVisitorFromUrl,
+  setupClubBridge,
+} from './club-bridge.js'
 import { setupFullscreen } from './fullscreen.js'
 import { getScreenPitchDegrees, getScreenTiltDegrees } from './tilt-steer.js'
 
@@ -64,10 +69,12 @@ export function setupGameRuntime(ports, options = {}) {
     playerPrefix = 'Player ',
     tiltFormat = 'object', // 'object' for { available, gamma, beta }, 'normalized' for Float (-1..1)
     onModelDecoded,
+    onClubVisitor,
   } = options
 
   const audioKey = `palikkakehys.${storagePrefix}.audioMuted`
   const boardKey = `palikkakehys.${storagePrefix}.leaderboard`
+  let clubVisitorName = readClubVisitorFromUrl().name
 
   // 1. Audio unlock listeners
   if (audioEngine) {
@@ -111,6 +118,10 @@ export function setupGameRuntime(ports, options = {}) {
 
   // 1c. Brick Club parent iframe postMessage bridge
   setupClubBridge(ports)
+  const initialClubVisitor = readClubVisitorFromUrl()
+  if ((initialClubVisitor.name || initialClubVisitor.lang) && typeof onClubVisitor === 'function') {
+    onClubVisitor({ name: initialClubVisitor.name, lang: initialClubVisitor.lang, isMember: false })
+  }
 
   // 2. Storage & Language
   ports?.storeLanguage?.subscribe((lang) => {
@@ -199,6 +210,12 @@ export function setupGameRuntime(ports, options = {}) {
 
   if (typeof window !== 'undefined') {
     window.addEventListener('message', (event) => {
+      const visitorCtx = extractClubVisitorContext(event)
+      if (visitorCtx) {
+        if (visitorCtx.name) clubVisitorName = visitorCtx.name
+        if (typeof onClubVisitor === 'function') onClubVisitor(visitorCtx)
+        return
+      }
       if (receivedNativeOrientation) return
       const sample = extractRelayedOrientation(event)
       if (!sample) return
@@ -266,13 +283,13 @@ export function setupGameRuntime(ports, options = {}) {
       if (roomMatch && roomMatch[1]) {
         setTimeout(() => {
           const code = roomMatch[1].toUpperCase()
-          const name = playerPrefix + Math.floor(Math.random() * 900 + 100)
+          const fallbackName = clubVisitorName || playerPrefix + Math.floor(Math.random() * 900 + 100)
           if (multiplayer.resilient && multiplayer.resumeOrJoin) {
             // A reload of a room page: resume it (as its host, if this tab
             // hosted it), under the name this tab played with.
-            multiplayer.resumeOrJoin(code, multiplayer.savedName?.() || name, '')
+            multiplayer.resumeOrJoin(code, clubVisitorName || multiplayer.savedName?.() || fallbackName, '')
           } else {
-            multiplayer.joinRoom(code, name, '')
+            multiplayer.joinRoom(code, fallbackName, '')
           }
         }, 100)
       }

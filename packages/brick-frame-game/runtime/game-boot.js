@@ -12,6 +12,7 @@
  */
 
 import { initBricksRuntime } from '../../brick-frame-viewport/runtime/initBricksRuntime.js'
+import { postClubSessionState, readClubVisitorFromUrl } from './club-bridge.js'
 import { createMultiplayerManager } from './multiplayer.js'
 import { createQrCameraScanner } from './qr-camera-scanner.js'
 import {
@@ -95,7 +96,20 @@ export function bootGame({
   })
 
   const ports = runtime.app?.ports
-  const multiplayer = createMultiplayerManager(ports, undefined, multiplayerOptions)
+  let clubVisitorName = readClubVisitorFromUrl().name
+  const clubGame = storagePrefix === 'racer' || storagePrefix === 'sails' ? storagePrefix : ''
+  const multiplayer = createMultiplayerManager(ports, undefined, {
+    ...(multiplayerOptions || {}),
+    getDefaultName: () => clubVisitorName,
+    onRoomCodeChanged: (code) => {
+      if (!clubGame) return
+      postClubSessionState(
+        code
+          ? { game: clubGame, active: true, kind: 'room', code, hash: `#room=${code}` }
+          : { game: clubGame, active: false },
+      )
+    },
+  })
   const qrScanner = createQrCameraScanner(ports, {
     onScanned: (hash) => {
       const bytes = decodeHashToByteArray(hash)
@@ -112,6 +126,9 @@ export function bootGame({
     multiplayer,
     qrScanner,
     playerPrefix,
+    onClubVisitor: (ctx) => {
+      if (ctx.name) clubVisitorName = ctx.name
+    },
     ...(tiltFormat ? { tiltFormat } : {}),
   })
 

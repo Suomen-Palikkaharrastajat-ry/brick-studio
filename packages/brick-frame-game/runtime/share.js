@@ -263,8 +263,10 @@ export class Broadcaster {
     this.onStatus = opts.onStatus || (() => {})
     this.onError = opts.onError || (() => {})
     this.onWarning = opts.onWarning || opts.onError || (() => {})
+    this.onParticipantJoin = opts.onParticipantJoin || (() => {})
     this.onParticipantMessage = opts.onParticipantMessage || (() => {})
     this.onParticipantLeave = opts.onParticipantLeave || (() => {})
+    this.authToken = typeof opts.authToken === 'string' ? opts.authToken.trim() : ''
     this.WebSocketClass = opts.WebSocket || (typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined)
     this.RTCPeerConnectionClass = opts.RTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined)
 
@@ -343,7 +345,10 @@ export class Broadcaster {
   }
 
   socketUrl() {
-    return roomWsUrl(this.signalingUrl, this.roomId, 'broadcaster', this.takeover ? 'takeover=1' : '')
+    const parts = []
+    if (this.takeover) parts.push('takeover=1')
+    if (this.authToken) parts.push(`authToken=${encodeURIComponent(this.authToken)}`)
+    return roomWsUrl(this.signalingUrl, this.roomId, 'broadcaster', parts.join('&'))
   }
 
   /** Listen to a signalling socket's messages and keep-alive. */
@@ -587,6 +592,18 @@ export class Broadcaster {
   async onSignal(msg) {
     switch (msg.type) {
       case 'viewer_join':
+        if (msg.viewerId) {
+          try {
+            this.onParticipantJoin(msg.viewerId, {
+              verifiedMember:
+                typeof msg.verifiedMember === 'boolean' ? msg.verifiedMember : undefined,
+              memberUserId:
+                typeof msg.memberUserId === 'string' ? msg.memberUserId : undefined,
+            })
+          } catch {
+            // ignore callback error
+          }
+        }
         // A reconnecting broadcaster hears of every viewer again: keep the
         // ones whose channel survived the signalling drop.
         if (this.reconnect && this.dcs.get(msg.viewerId)?.readyState === 'open') break
@@ -837,6 +854,7 @@ export class Viewer {
     this.onError = opts.onError || (() => {})
     this.onChannelOpen = opts.onChannelOpen || (() => {})
     this.onChannelClose = opts.onChannelClose || (() => {})
+    this.authToken = typeof opts.authToken === 'string' ? opts.authToken.trim() : ''
     this.WebSocketClass = opts.WebSocket || (typeof globalThis !== 'undefined' ? globalThis.WebSocket : undefined)
     this.RTCPeerConnectionClass = opts.RTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined)
     this.reconnectOnClosed = Boolean(opts.reconnectOnClosed)
@@ -868,7 +886,8 @@ export class Viewer {
 
   connect() {
     this.onStatus(this.backoff === 0 ? 'connecting' : 'reconnecting')
-    const url = roomWsUrl(this.signalingUrl, this.roomId, 'viewer')
+    const extra = this.authToken ? `authToken=${encodeURIComponent(this.authToken)}` : ''
+    const url = roomWsUrl(this.signalingUrl, this.roomId, 'viewer', extra)
     const WS = this.WebSocketClass || globalThis.WebSocket
     if (!WS) {
       const err = new Error('WebSocket is not available')
